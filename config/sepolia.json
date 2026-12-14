@@ -1,0 +1,30 @@
+{
+  "members": [
+    {
+      "name": "alice",
+      "eoa": "0x1e40b5A3D42008A41868e3ef29a5126A60c308b0",
+      "pqPublicKey": "0x877cabbbb2243a8e8b128a43667b84ca5d38dd6c70f436d456a175176a450647"
+    },
+    {
+      "name": "bob",
+      "eoa": "0xB8E45115391286242F54B984A8d83E8E8332DF88",
+      "pqPublicKey": "0xee686d4b789c79b080f34c37b2d48aca41e27e9d7c404dfb8dbcaaa4a5ea029b"
+    },
+    {
+      "name": "carol",
+      "eoa": "0x47cF547a07e31a2e674772db6f6C0F0BD54D78F7",
+      "pqPublicKey": "0x4d386eb67ff1231861185f88a8720ff430f7f3a2d5f5dfc0c664896b7bc989d9"
+    }
+  ],
+  "conventionalMinApprovals": 2,
+  "pqMinApprovals": 2,
+  "minAdvance": 0,
+  "voteDuration": 604800,
+  "maxAdvance": 2592000,
+  "metadata": {
+    "dao": "",
+    "conventional": "",
+    "pq": "",
+    "spp": ""
+  }
+}

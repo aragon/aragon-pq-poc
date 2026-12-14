@@ -1,0 +1,76 @@
+--- upstream/Account.sol
++++ local/Account.sol
+@@ -4,7 +4,6 @@
+ /* solhint-disable no-inline-assembly */
+ 
+ import "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+-import "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
+ import "account-abstraction/core/BaseAccount.sol";
+ import "account-abstraction/core/Helpers.sol";
+ import "account-abstraction/accounts/callback/TokenCallbackHandler.sol";
+@@ -12,6 +11,11 @@
+ 
+ /**
+  * @title LeanSphincsImmutableAccount
++ * @notice A local copy of EthLabs' LeanSphincsSimpleAccount that nothing can change after creation:
++ *         UUPS upgrades and `rotateOwnerKey` are removed. Otherwise whoever can forge leanSPHINCS
++ *         signatures could lock the real owner out for good, and with enough members locked out the
++ *         DAO would freeze. To replace a key, governance replaces the member. See README.md here.
++ *
+  * @notice eth-infinitism's SimpleAccount (develop branch) with the ECDSA owner replaced by a
+  *         leanSPHINCS public key (post-quantum, hash-based, stateless), in the exact scheme
+  *         EIP-8141 pins for its LEANSPHINCS_VERIFIER (EthLib f0e41b61, see LeanSphincsVerifier.sol).
+@@ -22,19 +26,16 @@
+  *    a shared, stateless LeanSphincsProofVerifier: the same contract (and input format,
+  *    `key || msg || signature`) that serves as an EIP-8141 PROOF-frame verifier.
+  *  - There is no owner EOA, so nothing can call the account directly. `execute` and
+- *    `executeBatch` are EntryPoint-only, and the owner-only functions (`withdrawDepositTo`,
+- *    `rotateOwnerKey`, UUPS upgrades) are reachable only from the account itself, i.e. through a
++ *    `executeBatch` are EntryPoint-only, and the owner-only function (`withdrawDepositTo`)
++ *    is reachable only from the account itself, i.e. through a
+  *    validated UserOperation that calls `execute(address(this), 0, ...)`.
+  *  - `_validateSignature` never reverts on a bad signature: a malformed or wrong signature
+  *    returns SIG_VALIDATION_FAILED, as ERC-4337 asks.
+- *  - `rotateOwnerKey` is added. A leanSPHINCS key is rated for a bounded number of signatures
+- *    (2^30 at full security for this parameter set), so moving to a fresh key without
+- *    redeploying is useful. SimpleAccount itself can only change owners by upgrading.
+  *
+  *  leanSPHINCS is stateless: the signer does not have to remember which keys it has used, so
+  *  the same key can sign from several devices and backups without coordination.
+  */
+-contract LeanSphincsImmutableAccount is BaseAccount, TokenCallbackHandler, UUPSUpgradeable, Initializable {
++contract LeanSphincsImmutableAccount is BaseAccount, TokenCallbackHandler, Initializable {
+     /// @dev The owner key, `PK.seed (16) || PK.root (16)`.
+     bytes32 private _publicKey;
+ 
+@@ -47,7 +48,6 @@
+     uint256 internal constant SIG_LEN = 7740;
+ 
+     event LeanSphincsAccountInitialized(IEntryPoint indexed entryPoint, bytes32 publicKey);
+-    event OwnerKeyRotated(bytes32 publicKey);
+ 
+     error NotOwner(address msgSender, address entity);
+     error ZeroPublicKey();
+@@ -90,12 +90,6 @@
+         emit LeanSphincsAccountInitialized(entryPoint(), publicKey);
+     }
+ 
+-    /// @notice Replace the owner key. Only through a UserOperation the current key signed.
+-    function rotateOwnerKey(bytes32 publicKey) external onlyOwner {
+-        _setOwnerKey(publicKey);
+-        emit OwnerKeyRotated(publicKey);
+-    }
+-
+     /// @dev Every 32-byte value is a well-formed key; zero is refused as the likely unset value.
+     function _setOwnerKey(bytes32 publicKey) internal virtual {
+         require(publicKey != 0, ZeroPublicKey());
+@@ -150,9 +144,4 @@
+     function withdrawDepositTo(address payable withdrawAddress, uint256 amount) public virtual onlyOwner {
+         entryPoint().withdrawTo(withdrawAddress, amount);
+     }
+-
+-    function _authorizeUpgrade(address newImplementation) internal view override {
+-        (newImplementation);
+-        _onlyOwner();
+-    }
+ }

@@ -1,0 +1,40 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+solc_version = "0.8.33"
+evm_version = "prague"
+# The EVM the tests and scripts run in. Sepolia has been on Amsterdam since October 2026, and it
+# prices state creation and calldata very differently.
+hardfork = "amsterdam"
+optimizer = true
+optimizer_runs = 200
+# lib/PQAI-Accounts is its own Foundry project with its own compiler settings. We only read its
+# verifier artifact (`make build-pq`), so its contracts must not be picked up as sources here.
+auto_detect_remappings = false
+remappings = [
+    "forge-std/=lib/forge-std/src/",
+    # Only for src/pq-account, our copy of one EthLabs account. Same versions as upstream uses.
+    "@openzeppelin/contracts/=lib/PQAI-Accounts/lib/openzeppelin-contracts/contracts/",
+    "account-abstraction/=lib/PQAI-Accounts/lib/account-abstraction/contracts/",
+]
+# No metadata in the bytecode, so the account factory's CREATE2 address depends on code alone.
+cbor_metadata = false
+bytecode_hash = "none"
+# The fork tests sign with EthLabs' Python reference signer.
+ffi = true
+fs_permissions = [
+    { access = "read", path = "./lib/PQAI-Accounts/out" },
+    { access = "read", path = "./config" },
+    { access = "read-write", path = "./config/pq-account.json" },
+    { access = "read-write", path = "./deployments" },
+]
+
+[fmt]
+# Keep upstream's formatting, so the diff against it stays small.
+ignore = ["src/pq-account/**"]
+
+[lint]
+lint_on_build = false

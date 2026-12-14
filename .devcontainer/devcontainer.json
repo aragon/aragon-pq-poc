@@ -1,0 +1,158 @@
+{
+  // ---------------------------------------------------------------------------
+  // BASE devcontainer for agent-driven development.
+  //
+  // This file is JSONC (comments allowed) — keep the comments when you copy it.
+  // They are the rationale for every non-obvious key; deleting them is how a
+  // future rebuild silently loses a behaviour nobody remembers asking for.
+  //
+  // Assembled from https://github.com/oldremez/claude-container (base +
+  // persist-caches + browser-testing). "gotchas #N" in the comments refers to
+  // docs/gotchas.md there.
+  // ---------------------------------------------------------------------------
+  "name": "pq-aragon",
+
+  // A Dockerfile rather than a bare image: Foundry, pnpm, the Python signer
+  // dependency and Chromium are slow to fetch and should be pinned and cached
+  // as layers, not reinstalled by postCreate on every rebuild.
+  "build": { "dockerfile": "Dockerfile" },
+
+  "features": {
+    // Installs the `claude` CLI. Pin it in devcontainer-lock.json (commit that
+    // file) so a rebuild six months from now resolves the same feature build.
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {}
+  },
+
+  // Runs on the HOST, before the container is created — the only lifecycle hook
+  // in that window, and so the only place the Claude config bind source below
+  // can be brought into existence in time. Without it, a host directory that
+  // isn't there aborts `devcontainer up` at container start, *after* a full
+  // image build has succeeded (gotchas #12). Keep this path byte-identical to
+  // the mount source; two spellings of the same directory is the same bug.
+  //
+  // Must be idempotent: the spec runs initializeCommand on creation AND on
+  // every subsequent start, possibly more than once per session — which is why
+  // it is `mkdir -p` and not `mkdir`.
+  //
+  // Array form, not a string: an array is executed without a shell, so a $HOME
+  // containing spaces stays a single argument. The trade-off is that no shell
+  // expansion happens here — the path is resolved by devcontainer variable
+  // substitution (${localEnv:HOME}), which does not need one.
+  //
+  // Native-Windows hosts (not WSL): `mkdir` there is a cmd.exe builtin rather
+  // than an executable, so this exact array cannot be exec'd. Replace it with
+  // a cmd/PowerShell equivalent, e.g.
+  // ["powershell","-NoProfile","-Command","New-Item -ItemType Directory -Force -Path '...'"].
+  "initializeCommand": ["mkdir", "-p", "${localEnv:HOME}/.claude-containers/pq-aragon"],
+
+  "mounts": [
+    // Claude Code's entire config dir — OAuth credentials, conversation
+    // transcripts, prompt history, per-project trust state — persisted OUTSIDE
+    // the container so a rebuild doesn't log you out and erase history.
+    //
+    // A HOST BIND, deliberately not a named Docker volume: a volume survives a
+    // container rebuild but lives on the Docker VM's disk image, and any change
+    // that recreates that VM (colima delete, Docker Desktop factory reset,
+    // `docker volume prune`) destroys it. A host directory survives all three.
+    //
+    // Kept separate from the host's own ~/.claude on purpose: this container
+    // has its own login, its own history and its own trust state. Convention:
+    // ~/.claude-containers/<org>/<repo> — hidden, and one root for every
+    // container's state so it doesn't sprawl across $HOME.
+    //
+    // Deliberately NOT nested under ~/.claude: that directory is managed by
+    // Claude Code itself (it runs a scheduled cleanup pass and keeps its own
+    // backups/), and the scope of that housekeeping is a versioned
+    // implementation detail. Container state does not belong in its blast
+    // radius.
+    //
+    // The source must exist before the container is created; the
+    // initializeCommand above is what guarantees that.
+    //
+    // The target MUST be the container user's real $HOME/.claude, not an
+    // arbitrary path: any subprocess an agent spawns (a nested `claude -p`, a
+    // git hook, a sandboxed tool run) inherits only $HOME and resolves
+    // credentials from $HOME/.claude — it will never see CLAUDE_CONFIG_DIR.
+    "source=${localEnv:HOME}/.claude-containers/pq-aragon,target=/home/node/.claude,type=bind,consistency=cached",
+
+    // Shell history survives rebuilds. Small, but an agent session leans on
+    // reverse-search constantly and losing it is a daily papercut.
+    "source=pq-aragon-bashhistory,target=/commandhistory,type=volume",
+    // Package store and Foundry's fork cache (Sepolia state already fetched over
+    // RPC). NAMED VOLUMES, not binds: disposable, regenerable data where volume
+    // speed beats bind-mount durability. Never mount all of ~/.foundry here:
+    // it also holds keystores/, which is not regenerable.
+    "source=pq-aragon-pnpm-store,target=/home/node/.local/share/pnpm/store,type=volume",
+    "source=pq-aragon-foundry-cache,target=/home/node/.foundry/cache,type=volume"
+  ],
+
+  "containerEnv": {
+    // Same path the CLI would derive from $HOME anyway — set explicitly because
+    // it ALSO relocates the config *file*. Claude Code resolves the config dir
+    // as `CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")` but the config file
+    // as `join(CLAUDE_CONFIG_DIR || homedir(), ".claude.json")`. With the var
+    // unset, .claude.json lands in $HOME — OFF the mount — and prompt history
+    // plus trust state are lost on every rebuild.
+    "CLAUDE_CONFIG_DIR": "/home/node/.claude",
+    "HISTFILE": "/commandhistory/.bash_history"
+  },
+
+  "customizations": {
+    "vscode": {
+      // Extensions are NOT inherited from the host VS Code. Anything the agent
+      // workflow depends on has to be listed here or it simply isn't installed.
+      "extensions": [
+        "anthropic.claude-code",
+        "JuanBlanco.solidity",
+        "ms-playwright.playwright"
+      ],
+      "settings": {
+        // The container is the security boundary, so the extension may offer
+        // and default to bypassPermissions. Without allowDangerouslySkipPermissions
+        // the mode isn't even listed in the UI; without initialPermissionMode
+        // every new conversation starts in "default" and prompts per command.
+        //
+        // !! Both of these MUST be removed if remoteUser is root — Claude Code
+        // refuses to skip permissions as uid 0. See overlays/docker-in-docker in the template.
+        //
+        // The shell alias in postCreate.d/30-claude-bypass-alias.sh covers the
+        // integrated terminal only: the extension spawns its own bundled binary
+        // and never sources ~/.bashrc. Both halves are needed.
+        "claudeCode.allowDangerouslySkipPermissions": true,
+        "claudeCode.initialPermissionMode": "bypassPermissions"
+      }
+    }
+  },
+
+  // Pinned, not derived. The trust-dialog pre-accept in
+  // postCreate.d/20-claude-trust.sh keys off this exact absolute path, and so
+  // does every project-scoped entry in ~/.claude.json. If it drifts, the agent
+  // silently drops project permissions and re-prompts for trust.
+  "workspaceFolder": "/workspaces/pq-aragon",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/pq-aragon,type=bind,consistency=cached",
+
+  // 8545: anvil (local Sepolia fork). 5173: web signer dev server.
+  "forwardPorts": [8545, 5173],
+
+  // Non-root. Agents shell out constantly; running that as root means every
+  // file they touch on a bind mount comes back root-owned on the host, and it
+  // disables bypassPermissions outright.
+  "remoteUser": "node",
+  // Linux hosts only-ish: remaps the container user's uid/gid to the host
+  // user's so bind-mounted files keep sane ownership. No-op on Docker Desktop
+  // for macOS/Windows.
+  "updateRemoteUserUID": true,
+
+  "runArgs": [
+    // PID 1 that reaps zombies. Matters here more than in a normal devcontainer:
+    // agents spawn `claude`, `git`, test runners and browsers as short-lived
+    // children, and without an init the container accumulates defunct processes.
+    "--init",
+    // Chromium's sandbox needs more than the default 64MB of /dev/shm; without
+    // this it crashes mid-run with "Target closed" / "Browser has disconnected",
+    // which looks like a flaky test rather than a container limit.
+    "--shm-size=1g"
+  ],
+
+  "postCreateCommand": ".devcontainer/postCreate.sh"
+}

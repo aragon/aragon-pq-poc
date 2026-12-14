@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# The pq command line tool. Run it without arguments for help.
+exec node "$(dirname "$(readlink -f "$0")")/../packages/cli/src/main.ts" "$@"

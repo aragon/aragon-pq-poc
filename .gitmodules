@@ -1,0 +1,6 @@
+[submodule "lib/PQAI-Accounts"]
+	path = lib/PQAI-Accounts
+	url = https://github.com/ethlabs-org/PQAI-Accounts
+[submodule "lib/forge-std"]
+	path = lib/forge-std
+	url = https://github.com/foundry-rs/forge-std

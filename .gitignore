@@ -1,0 +1,25 @@
+# Build output
+/out/
+/cache/
+/broadcast/
+node_modules/
+dist/
+dist-extension/
+
+# Deployments on local forks are throwaway; real ones are committed
+/deployments/local/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.key
+*.seed
+*.keystore.json
+/keys/
+/keystores/
+
+__pycache__/
+
+# macOS
+.DS_Store

@@ -1,0 +1,10 @@
+{
+  "name": "@pq-aragon/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@pq-aragon/core": "workspace:*",
+    "viem": "2.58.8"
+  }
+}

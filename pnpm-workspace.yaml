@@ -1,0 +1,9 @@
+packages:
+  - packages/*
+# These packages handle secret keys. Versions are exact, and at least a week old, so that a hijacked
+# release has time to be noticed. Don't add exceptions: pick an older version instead.
+savePrefix: ''
+minimumReleaseAge: 10080
+# esbuild works without its install script, so no dependency gets to run one.
+allowBuilds:
+  esbuild: false

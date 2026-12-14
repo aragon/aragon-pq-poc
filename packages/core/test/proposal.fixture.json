@@ -1,0 +1,71 @@
+{
+  "note": "A real proposal on a local Sepolia fork, with test keys. Its IDs come from the contracts.",
+  "record": {
+    "chainId": 11155111,
+    "conventionalCondition": "0xE5057e35D52C11944FBA44619DC58185B6f4688c",
+    "conventionalMinApprovals": 2,
+    "conventionalMultisig": "0x215f33ac2946ecf1EBc374fc7a7c017c2F680506",
+    "dao": "0x13570dee593531ea301B46CC86dc755678cBa28b",
+    "deployBlock": 12311169,
+    "deployment": "0x8531cC227E1392101F2Ef749F9E69de78DA95AA0",
+    "maxAdvance": 2592000,
+    "members": [
+      {
+        "eoa": "0x004CAbd06D5a8C3bA6A50B66Ab5f486Df75041c6",
+        "name": "alice",
+        "pqAccount": "0x1a69E51c71e45279c840A69FA96306Da5baCF0B8",
+        "pqPublicKey": "0x7c38d818a3310d6c2015da5034aeb23c238d26f76b64724e9d84a79718c761d9"
+      },
+      {
+        "eoa": "0x2f4aade989Fd8fBf257D2ccf77412A3c7BC9B317",
+        "name": "bob",
+        "pqAccount": "0xBc76908Fd3ae30F3CC3E5023a11f3F57bD2c4A8A",
+        "pqPublicKey": "0xeab06f1ee94be7c62ae9cbd85d64151d3d5d34c8a5b78298a2631dbc9ef0441d"
+      },
+      {
+        "eoa": "0xF323dD47E092EED70e4688aE357d5316b48015d5",
+        "name": "carol",
+        "pqAccount": "0x800AfaC560464B408A616e35Cea8A5946b35200b",
+        "pqPublicKey": "0xccc754a622656df626fd9cbb3b99983fd045186200d2eecc71467efb1dce197f"
+      }
+    ],
+    "minAdvance": 0,
+    "pqAccountFactory": "0xB917867150554582071EFeb9e82665463F6E354C",
+    "pqCondition": "0xaA97036fED0849feb7913C95F2EB36dB4aC24209",
+    "pqMinApprovals": 2,
+    "pqMultisig": "0x872155D6bd4064472aE76947A16D5Bd2d1cDC18E",
+    "spp": "0x38229BFbB2cE2d62b4c9798ECF25c08957651bB0",
+    "sppCondition": "0x58fF38708Df93BAcd965202E03C1945609336855",
+    "voteDuration": 604800
+  },
+  "proposal": {
+    "block": "0xbbda83",
+    "creator": "0x004CAbd06D5a8C3bA6A50B66Ab5f486Df75041c6",
+    "metadata": "0x6576696c1b5b324a74657874",
+    "actions": [
+      {
+        "to": "0x13570dee593531ea301B46CC86dc755678cBa28b",
+        "data": "0xd68bad2c00000000000000000000000013570dee593531ea301b46cc86dc755678cba28b000000000000000000000000872155d6bd4064472ae76947a16d5bd2d1cdc18ebf04b4486c9663d805744005c3da000eda93de6e3308a4a7a812eb565327b78d"
+      },
+      {
+        "to": "0x872155D6bd4064472aE76947A16D5Bd2d1cDC18E",
+        "data": "0x3628731c000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010000000000000000000000001111111111111111111111111111111111111111"
+      },
+      {
+        "to": "0x1111111111111111111111111111111111111111",
+        "value": "5",
+        "data": "0x12345678"
+      }
+    ],
+    "id": "0x1d823769a2446bf42fe2a2dbfea61b10ab866d8bc6432257b0b46063262be9ed",
+    "pqId": "0x4a66edcc2721cc7065a6066f46f8af385b7003763b6013167c57bfc25a9470e9",
+    "conventionalId": "0xedd9e3c5158aeeab0b5ce4b7da5185a6ba81810051fb0301957328d29e6245a8"
+  },
+  "userOperation": {
+    "to": "0x872155D6bd4064472aE76947A16D5Bd2d1cDC18E",
+    "data": "0x1234",
+    "callGas": 2000000,
+    "nonceKey": 7,
+    "hash": "0xaa44629cd33fa6131b58d1d0e2574b14e27426a96676e91302dafc7128722bf3"
+  }
+}

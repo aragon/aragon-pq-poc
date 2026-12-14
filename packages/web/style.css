@@ -1,0 +1,201 @@
+:root {
+  color-scheme: light dark;
+  --text: light-dark(#1c2024, #e8eaed);
+  --muted: light-dark(#5c6670, #9aa4ae);
+  --line: light-dark(#d9dee3, #363d45);
+  --page: light-dark(#f7f8f9, #14171a);
+  --card: light-dark(#fff, #1d2125);
+  --accent: light-dark(#1f5fbf, #7fb0ff);
+  --on-accent: light-dark(#fff, #10151c);
+  --good: light-dark(#1b6b3a, #7fd6a0);
+  --warn: light-dark(#8a4b00, #f2b866);
+  --bad: light-dark(#a8201a, #ff9a92);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 16px/1.5 system-ui, sans-serif;
+}
+main {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 2rem 1rem 4rem;
+}
+h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+h2 {
+  font-size: 1.15rem;
+}
+h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1rem;
+}
+header p {
+  margin: 0.25rem 0 1.5rem;
+}
+a {
+  color: var(--accent);
+}
+code,
+dd,
+.detail,
+#wallet,
+#key,
+header p {
+  overflow-wrap: anywhere;
+}
+code,
+.detail {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+.muted {
+  color: var(--muted);
+}
+.card {
+  display: block;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+.card > :first-child {
+  margin-top: 0;
+}
+.card > :last-child {
+  margin-bottom: 0;
+}
+.identity,
+.decision {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 1rem;
+}
+.decision > .check {
+  grid-column: 1 / -1;
+}
+.proposals,
+.actions {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.actions {
+  padding-left: 1.5rem;
+  list-style: decimal;
+}
+.actions > li {
+  display: list-item;
+}
+.proposals a {
+  display: grid;
+  gap: 0.35rem;
+  color: inherit;
+  text-decoration: none;
+}
+.proposals a:hover {
+  border-color: var(--accent);
+}
+.badge {
+  justify-self: start;
+  color: var(--muted);
+  font-weight: 600;
+}
+.badge.ready,
+.badge.executed {
+  color: var(--good);
+}
+.badge.active {
+  color: var(--accent);
+}
+dl {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) 1fr;
+  gap: 0.4rem 1rem;
+}
+dt {
+  max-width: 12rem;
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+}
+.notice {
+  padding: 0.75rem 1rem;
+  border: 1px solid;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.notice.info {
+  color: var(--accent);
+}
+.notice.success {
+  color: var(--good);
+}
+.notice.warning {
+  color: var(--warn);
+}
+.notice.error {
+  color: var(--bad);
+}
+button {
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+input[type='password'],
+input[type='url'] {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+}
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.check,
+.file {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.75rem 0 0;
+}
+.file {
+  flex-wrap: wrap;
+}
+.check input {
+  flex: none;
+}
+details {
+  margin-top: 2.5rem;
+}
+summary {
+  cursor: pointer;
+}

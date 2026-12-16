@@ -19,7 +19,7 @@ import {
   keccak256,
   parseAbiParameters,
 } from 'viem'
-import { call, getBlockNumber, getChainId, getCode, getLogs, readContract } from 'viem/actions'
+import { call, getBlockNumber, getChainId, getCode, getLogs, getTransactionCount, readContract } from 'viem/actions'
 import { daoAbi, multisigAbi, sppAbi } from './abi.ts'
 import { revertReason } from './errors.ts'
 import type { DeploymentRecord, Member } from './record.ts'
@@ -241,15 +241,15 @@ export async function liveWarnings(client: Client, record: DeploymentRecord, dra
       `The proposer allowed these actions to fail without stopping the others: ${numbers.map((i) => i + 1).join(', ') || 'none that exist'}.`,
     )
   }
-  const [failure, stale, contracts] = await Promise.all([
+  const [failure, stale, notEoas] = await Promise.all([
     simulate(client, record, draft),
     recordMismatch(client, record),
-    newContracts(client, record, draft),
+    newMembersThatAreNotEoas(client, record, draft),
   ])
   if (failure) warnings.push(failure)
   if (stale) warnings.push(`${stale}. Descriptions of member changes may be wrong. Run scripts/check.sh.`)
-  for (const address of contracts) {
-    warnings.push(`${address} would join the conventional multisig, but it is a contract and not an EOA.`)
+  for (const [address, problem] of notEoas) {
+    warnings.push(`${address} would join the conventional multisig, but ${problem}.`)
   }
   return warnings
 }
@@ -293,7 +293,7 @@ export async function recordMismatch(client: Client, record: DeploymentRecord): 
   return undefined
 }
 
-async function newContracts(client: Client, record: DeploymentRecord, { actions }: Draft): Promise<Address[]> {
+async function newMembersThatAreNotEoas(client: Client, record: DeploymentRecord, { actions }: Draft) {
   const added = actions.flatMap((a) => {
     if (!isAddressEqual(a.to, record.conventionalMultisig)) return []
     try {
@@ -303,9 +303,18 @@ async function newContracts(client: Client, record: DeploymentRecord, { actions 
       return []
     }
   })
-  const codes = await Promise.all(added.map((address) => getCode(client, { address })))
-  return added.filter((_, i) => isContract(codes[i]))
+  const problems = await Promise.all(added.map((address) => notAPlainEoa(client, address)))
+  return added.flatMap((address, i): [Address, string][] => (problems[i] ? [[address, problems[i]]] : []))
 }
 
-/** An EOA with an EIP-7702 delegation still belongs to its key, so it doesn't count as a contract. */
-export const isContract = (code: Hex | undefined) => !!code && code !== '0x' && !/^0xef0100.{40}$/.test(code)
+/**
+ * Why an address can't be a conventional member, if it can't. Members must be plain EOAs: code lets
+ * someone other than the key act, and an unused address could still become a smart wallet.
+ */
+export async function notAPlainEoa(client: Client, address: Address): Promise<string | undefined> {
+  const [code, nonce] = await Promise.all([getCode(client, { address }), getTransactionCount(client, { address })])
+  if (code && /^0xef0100.{40}$/.test(code)) return 'it is an EOA that delegates to code (EIP-7702)'
+  if (code && code !== '0x') return 'it is a contract and not an EOA'
+  if (nonce === 0) return "it has never sent a transaction, so it could be a smart wallet that isn't deployed yet"
+  return undefined
+}

@@ -8,7 +8,7 @@ The governance setup must survive a break of leanSPHINCS. Someone who can forge 
 
 With the upstream account, a single forged signature can upgrade a member's account to a dead contract or rotate its key. Once enough members are locked out, the PQ multisig can't reach its threshold. Nothing can repair that, because replacing members needs the PQ multisig's approval. Governance is frozen for good.
 
-An immutable account behaves like an EOA: the key always works. A forger can still approve, propose, or use up a nonce, none of which locks the member out. `test/ForgedSignatures.t.sol` runs the attack against both versions.
+An immutable account behaves like an EOA: the key always works. A forger can still approve, propose, or use up a nonce, none of which locks the member out. This assumes the account is a multisig member and nothing else: it can call any contract, so it must hold no assets and have no other role. `test/ForgedSignatures.t.sol` runs the attack against both versions.
 
 The price is that a member can't rotate a key alone. Instead, a proposal that both multisigs approve replaces the member's address.
 

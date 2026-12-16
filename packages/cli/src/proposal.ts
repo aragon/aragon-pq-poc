@@ -8,7 +8,7 @@ import {
   type DeploymentRecord,
   formatAccount,
   formatId,
-  isContract,
+  notAPlainEoa,
   isOpen,
   listProposals,
   liveWarnings,
@@ -146,9 +146,8 @@ export async function changeMembers(context: Context, sender: Sender, options: M
   const mismatch = await recordMismatch(client, record)
   if (mismatch) throw new Error(`${mismatch}. Find out why with scripts/check.sh, and fix the record first`)
   for (const m of plan.record.members) {
-    if (isContract(await client.getCode({ address: m.eoa }))) {
-      throw new Error(`${m.name}'s address ${m.eoa} is a contract. Conventional members must be EOAs`)
-    }
+    const problem = await notAPlainEoa(client, m.eoa)
+    if (problem) throw new Error(`${m.name}'s address ${m.eoa} can't be a conventional member: ${problem}`)
   }
 
   const id = await create(context, sender, plan)

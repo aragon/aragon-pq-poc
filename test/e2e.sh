@@ -58,6 +58,9 @@ for name in alice bob dave; do
   node packages/core/test/keyfile.ts "$(cast keccak "pq-aragon test seed $name")" "$name" "$PASSWORD" >"$tmp/$name.keystore.json"
 done
 
+# The check wants conventional members that have sent a transaction. Dave gets his later.
+for eoa in $(jq -r '.members[].eoa' config/local.json); do cast rpc anvil_setNonce "$eoa" 0x1 >/dev/null; done
+
 rm -f "$record"
 scripts/deploy.sh config/local.json "$record" --rpc-url "$ETH_RPC_URL" --private-key "$DEPLOYER" >"$tmp/deploy.log" 2>&1 \
   || { cat "$tmp/deploy.log" >&2; fail "deployment"; }
@@ -103,6 +106,8 @@ pq "PQ approval (bob)" approve "$record" "$ID" $(as_pq bob)
 # ---------------------------------------------------------------- replace carol with dave, in both multisigs
 next="$tmp/next.json"
 dave="dave:$(cast wallet address "$(key dave)"):$(jq -r .publicKey "$tmp/dave.keystore.json")"
+refuse "never sent a transaction" change-members "$record" --new-record "$next" --add "$dave" --remove carol --private-key "$(key alice)"
+cast rpc anvil_setNonce "$(cast wallet address "$(key dave)")" 0x1 >/dev/null
 pq "propose replacing a member" change-members "$record" --new-record "$next" --add "$dave" --remove carol --private-key "$(key alice)"
 created
 pq "show" show "$record" "$ID"

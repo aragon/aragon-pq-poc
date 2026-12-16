@@ -88,6 +88,10 @@ contract CheckerTest is ForkBase {
         _assertStageFinding(s, "[R4] a body vetoes instead of approving");
 
         s = _stages();
+        s[0].bodies[0].tryAdvance = true;
+        _assertStageFinding(s, "[R4] a body advances the stage when it reports");
+
+        s = _stages();
         s[0].editable = true;
         _assertStageFinding(s, "[R5] the stage is editable");
 
@@ -111,12 +115,18 @@ contract CheckerTest is ForkBase {
     }
 
     // R6
-    function testCatchesAContractAsConventionalMember() public {
+    function testCatchesAConventionalMemberThatIsNotAPlainEoa() public {
         address alice = record.members[0].eoa;
-        vm.etch(alice, abi.encodePacked(hex"ef0100", address(target))); // EIP-7702: still an EOA
-        _assertCheckPasses();
+        uint256 snapshot = vm.snapshotState();
+        vm.etch(alice, abi.encodePacked(hex"ef0100", address(target))); // an EIP-7702 delegation
+        _assertFinding("[R6] alice: the conventional member's EOA delegates to code");
         vm.etch(alice, address(target).code);
         _assertFinding("[R6] alice: the conventional member is a contract, not an EOA");
+        vm.revertToState(snapshot);
+
+        // It could be a smart wallet that isn't deployed yet.
+        vm.resetNonce(alice);
+        _assertFinding("[R6] alice: the conventional member's address has never sent a transaction");
     }
 
     function testCatchesAMemberThatIsNotAPqAccount() public {

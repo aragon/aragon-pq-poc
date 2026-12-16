@@ -8,6 +8,8 @@ The primary goal is to increase the security of high-value governance actions, s
 
 The focus is the near-term risk on EVM chains, and high-value governance actions specifically. Longer-term considerations, such as moving to Ethereum's native PQ support, are noted where relevant but not evaluated in depth. Emergency actions that a single member can trigger, such as pausing, are out of scope; the same dual-signature principle could be applied per member.
 
+**This is a setup for the transition period,** until Ethereum has native PQ accounts. It assumes that ordinary Ethereum accounts still work, for the conventional members and for submitting transactions. If a protocol change disables ECDSA accounts, the multisigs have to move to a new setup before it takes effect, through their own governance. Reacting to an emergency fork is out of scope.
+
 In this document, "broken" means a cryptanalytic break of a signature scheme or a defect in its implementation. Compromise of individual keys is out of scope. A member's PQ key may come from the same recovery phrase as their ECDSA key, because breaking ECDSA reveals private keys and not the phrase. It must not be derived from an ECDSA private key or signature.
 
 ## Context and background
@@ -113,7 +115,7 @@ An attacker therefore needs to break both schemes to authorize an action. This i
 
 </aside>
 
-The argument above holds for ECDSA because an EOA's key can never be taken away from it. Smart accounts are different. Most let their owner rotate the key, add a recovery key or upgrade the code, and all it takes is one valid signature. An attacker who can forge PQ signatures could therefore:
+The argument above holds for ECDSA because, under today's protocol rules, an EOA's key can never be taken away from it. Smart accounts are different. Most let their owner rotate the key, add a recovery key or upgrade the code, and all it takes is one valid signature. An attacker who can forge PQ signatures could therefore:
 
 1. Rotate each member's key or upgrade the account to a dead contract, with one transaction per account and no warning.
 2. Once enough members are locked out, leave the PQ body unable to reach its threshold.
@@ -127,13 +129,15 @@ The attacker still can't execute anything, but governance and everything it prot
 - **create proposals**, which is spam;
 - **use up a nonce**, which delays a member but can't lock them out. The member signs again with another nonce and can submit privately.
 
+This assumes that a PQ account is a multisig member and nothing else. A PQ signature can make the account call any contract, so the account must hold no assets and have no other role.
+
 To replace a key, a proposal that both bodies approve replaces the member's address in the PQ body. Members can no longer rotate a key alone. Losing too many keys still freezes governance, so thresholds should leave room for that.
 
-The same applies to the conventional body. Its members should be EOAs, not Safes or other smart accounts, because whoever breaks ECDSA could change those accounts' owners.
+The same applies to the conventional body. Its members should be plain EOAs, not Safes or other smart accounts, because whoever breaks ECDSA could change those accounts' owners. An EOA that delegates to code doesn't qualify either, because the code can let other keys act for it. Keeping an EOA plain is each member's responsibility: it can be checked, but not enforced onchain.
 
 **What needs assurance before production.** The property that matters most is that a valid key can always act: the account must be immutable, and the verifier must accept every valid signature. The first is small enough to verify formally. The second can be tested extensively, but proving it means verifying the verifier against the scheme's specification. Forged signatures are the lesser concern, because the conventional body still stands.
 
-**Future-proofing.** The PQ body is a separate component, so its verifier or scheme can be replaced through dual-approved governance as Ethereum's native support develops, without changing the conventional body.
+**Future-proofing.** The PQ body is a separate component, so it can be replaced through dual-approved governance as Ethereum's native support develops, without changing the conventional body. Immutable accounts can't switch verifiers, so a new verifier or scheme means a new account for every member. That replacement needs the PQ body's approval, so it works only while the old verifier still accepts valid signatures. The setup assumes that it always does.
 
 **Costs.** Each member needs a PQ smart account and a second key, approves twice, and needs a governance proposal to replace the PQ key. The two multisigs must also be kept in sync operationally: membership changes, key replacements and threshold updates have to be applied to both, and each change needs approval through both bodies so that neither can be altered alone. Nothing onchain enforces this alignment. In the proof of concept, a PQ approval costs about 0.56M gas on Sepolia, and a member's first one about 1.3M because it deploys their account. Four PQ approvals cost about 2.2M gas, which is acceptable for infrequent, high-value actions.
 

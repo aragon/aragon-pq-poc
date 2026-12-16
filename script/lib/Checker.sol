@@ -213,6 +213,8 @@ contract Checker {
         _expect(bodiesMatch, "[R4] the stage's bodies aren't the two multisigs");
         for (uint256 i = 0; i < s.bodies.length; ++i) {
             _expect(!s.bodies[i].isManual, "[R4] a body is manual");
+            // The tools sign `reportProposalResult(..., false)`. With another value the IDs wouldn't match.
+            _expect(!s.bodies[i].tryAdvance, "[R4] a body advances the stage when it reports");
             _expect(
                 s.bodies[i].resultType == IStagedProposalProcessor.ResultType.Approval,
                 "[R4] a body vetoes instead of approving"
@@ -295,9 +297,7 @@ contract Checker {
                 m.pqAccount == PQStack.accountAddress(r.pqAccountFactory, m.pqPublicKey),
                 string.concat("[R6] ", m.name, ": not an immutable PQ account with the recorded key")
             );
-            _expect(
-                _isEoa(m.eoa), string.concat("[R6] ", m.name, ": the conventional member is a contract, not an EOA")
-            );
+            _checkEoa(m);
             for (uint256 j = 0; j < i; ++j) {
                 // Listing a member twice would hide another one from the member count.
                 _expect(
@@ -308,10 +308,23 @@ contract Checker {
         }
     }
 
-    /// An EOA may have delegated to code (EIP-7702). Its key still works.
-    function _isEoa(address a) private view returns (bool) {
-        bytes memory code = a.code;
-        return code.length == 0 || (code.length == 23 && bytes3(code) == 0xef0100);
+    /// A conventional member is a plain EOA: an address with no code that has sent a transaction.
+    /// Code means someone other than the key may act for it, and that includes an EIP-7702 delegation.
+    /// An address that never sent anything could still become a contract, such as a smart wallet that
+    /// isn't deployed yet. One that has can't: contracts can't be created at an address with a nonce.
+    /// A member can still delegate later, so this has to be checked again and again.
+    function _checkEoa(Member memory m) private {
+        bytes memory code = m.eoa.code;
+        if (code.length == 23 && bytes3(code) == 0xef0100) {
+            _expect(false, string.concat("[R6] ", m.name, ": the conventional member's EOA delegates to code"));
+        } else if (code.length != 0) {
+            _expect(false, string.concat("[R6] ", m.name, ": the conventional member is a contract, not an EOA"));
+        } else {
+            _expect(
+                vm.getNonce(m.eoa) > 0,
+                string.concat("[R6] ", m.name, ": the conventional member's address has never sent a transaction")
+            );
+        }
     }
 
     // ------------------------------------------------------------ helpers

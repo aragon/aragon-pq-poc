@@ -83,6 +83,7 @@ function claims() {
     pqApprovals: [] as Address[],
     listed: record.members.flatMap((m) => [m.eoa, m.pqAccount]),
     code: new Map<Address, Hex>(),
+    unused: [] as Address[],
     failureMap: 0n,
   }
 }
@@ -143,6 +144,7 @@ function fakeNode(c: ReturnType<typeof claims>) {
     if (method === 'eth_chainId') return toHex(c.chainId)
     if (method === 'eth_call') return ethCall(params[0])
     if (method === 'eth_getCode') return c.code.get(params[0]) ?? '0x'
+    if (method === 'eth_getTransactionCount') return c.unused.includes(params[0]) ? '0x0' : '0x1'
     if (method === 'eth_getLogs') {
       assert.equal(params[0].fromBlock, toHex(c.block), 'looks only at the creation block')
       const types = parseAbiParameters('uint64, uint64, bytes, (address to, uint256 value, bytes data)[], uint256')
@@ -316,6 +318,9 @@ test('warns about member changes that were not made with the tool', () => {
   // A key that doesn't belong to the account: the account could be anything.
   warned(warnings(addDave, metadata({ pqPublicKey: `0x${'22'.repeat(32)}` })), /doesn't show that it is an immutable/)
   warned(warnings(addDave, metadata({ name: 'alice' })), /called alice, like an existing one/)
+  // Two entries with one name could pass off two people as one member.
+  const twice = stringToHex(JSON.stringify({ newMembers: [dave, { ...dave, eoa: bob.eoa }] }))
+  warned(warnings(addDave, twice), /doesn't show that it is an immutable/)
   warned(warnings(addDave.slice(1), metadata({})), /no longer have the same members/)
   warned(warnings([call('removeAddresses', record.pqMultisig, carol.pqAccount)], '0x'), /2 of 2 members/)
   // Removing different people from each
@@ -326,11 +331,13 @@ test('warns about member changes that were not made with the tool', () => {
   warned(warnings(swapped, '0x'), /no longer have the same members/)
 })
 
-test('warns when a new conventional member is a contract, but not for a delegated EOA', async () => {
+test('warns when a new conventional member is not a plain EOA', async () => {
   const draft = { actions: [call('addAddresses', record.conventionalMultisig, dave.eoa)], allowFailureMap: 0n }
-  const check = (code: Hex) => liveWarnings(fakeNode({ ...claims(), code: new Map([[dave.eoa, code]]) }), record, draft)
-  warned(await check('0x6001'), /is a contract/)
-  assert.deepEqual(await check(`0xef0100${'ab'.repeat(20)}`), [])
+  const check = (change: Partial<ReturnType<typeof claims>>) => liveWarnings(fakeNode({ ...claims(), ...change }), record, draft)
+  assert.deepEqual(await check({}), [])
+  warned(await check({ code: new Map([[dave.eoa, '0x6001' as Hex]]) }), /is a contract/)
+  warned(await check({ code: new Map([[dave.eoa, `0xef0100${'ab'.repeat(20)}` as Hex]]) }), /delegates to code/)
+  warned(await check({ unused: [dave.eoa] }), /never sent a transaction/)
 })
 
 // ---------------------------------------------------------------- record

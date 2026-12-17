@@ -79,8 +79,10 @@ abstract contract ForkBase is Test {
         }
     }
 
-    function _eoa(string memory name) internal returns (address) {
-        return makeAddr(string.concat("pq-aragon test ", name));
+    /// The check only accepts conventional members that have sent a transaction.
+    function _eoa(string memory name) internal returns (address a) {
+        a = makeAddr(string.concat("pq-aragon test ", name));
+        if (vm.getNonce(a) == 0) vm.setNonce(a, 1);
     }
 
     function _seed(string memory name) internal pure returns (bytes32) {

@@ -83,11 +83,16 @@ export function planMemberChange(record: DeploymentRecord, change: MemberChange)
   }
 }
 
-/** The new members a proposal's metadata lists. The proposer wrote this, but can't fake the PQ accounts. */
+/**
+ * The new members a proposal's metadata lists. The proposer wrote this, but can't fake the PQ accounts.
+ * A list with a repeated name or key is ignored: it could make two people look like one member.
+ */
 export function newMembersFromMetadata(metadata: string): Member[] {
   try {
     const { newMembers } = JSON.parse(metadata)
-    return newMembers.map((m: Record<string, unknown>) => createMember(m?.name, m?.eoa, m?.pqPublicKey))
+    const members = newMembers.map((m: Record<string, unknown>) => createMember(m?.name, m?.eoa, m?.pqPublicKey))
+    requireDistinct(members)
+    return members
   } catch {
     return []
   }

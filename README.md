@@ -5,7 +5,7 @@ A proof of concept of multisig governance that stays safe if either ECDSA or a p
 - the **conventional multisig**, whose members are ordinary Ethereum accounts;
 - the **PQ multisig**, with the same people, each represented by a smart account that only a PQ key controls.
 
-Both are standard Aragon Multisigs. Aragon's Staged Proposal Processor (SPP) combines them and is the only contract that can execute on Aragon's DAO contract, which holds the assets and permissions. An attacker has to break both schemes to pass an action. Breaking one isn't enough to block governance either, which takes [immutable PQ accounts](#why-the-pq-accounts-are-immutable).
+Both are standard Aragon Multisigs (audited and used in production since 2023). Aragon's Staged Proposal Processor (SPP) combines them and is the only contract that can execute on Aragon's DAO contract, which holds the assets and permissions. It is meant for the [transition period](#trust-assumptions-and-limits), until Ethereum has its own PQ accounts. An attacker has to break both schemes to pass an action. Breaking one isn't enough to block governance either, which takes [immutable PQ accounts](#why-the-pq-accounts-are-immutable).
 
 ```mermaid
 flowchart LR
@@ -44,7 +44,9 @@ EthLabs' accounts have both functions, so we use [a local copy without them](src
 
 As a consequence, **members can't rotate a PQ key themselves**. A new key means a new account, and a proposal that both multisigs approve swaps the member's address.
 
-The same reasoning applies to the conventional multisig: its members must be EOAs, not Safes or other smart accounts.
+**A PQ account is a multisig member and nothing else.** Its key can make it call any contract, so it must hold no assets and have no other role.
+
+The same reasoning applies to the conventional multisig: **its members must be plain EOAs.** That means no Safes or other smart accounts, and no EIP-7702 delegation, which lets other keys act for the account. Unlike a PQ account, an EOA can't be locked in that state. Each member is responsible for keeping theirs plain, and the [check](#check) reports any that isn't.
 
 ## Quick start
 
@@ -61,25 +63,27 @@ Both use a public RPC. Set `SEPOLIA_RPC_URL` if it rate-limits you.
 
 ## Create a PQ key
 
-Your PQ key comes from the recovery phrase of your Ethereum wallet, so there is nothing new to back up:
+Your PQ key comes from a recovery phrase. Which one depends on your Ethereum wallet:
+
+- **Software wallet:** use the wallet's own phrase, so there is nothing new to back up.
+- **Hardware wallet:** use a separate, new phrase and back it up like the first. Never type a hardware wallet's phrase into a computer. `cast wallet new-mnemonic --words 24` creates one.
 
 ```sh
-scripts/pq key new alice.keystore.json             # for the first account of the wallet
+scripts/pq key new alice.keystore.json             # for the first account of the phrase
 scripts/pq key new alice.keystore.json --index 3   # for the fourth
 scripts/pq key show alice.keystore.json            # the public key and account address, no password needed
 ```
 
 The tool asks for the phrase, shows the Ethereum address it belongs to so you can check it, and saves the PQ key in a file encrypted with a password. To restore a lost file, run the same command again.
 
-- **This doesn't weaken the PQ side.** Breaking ECDSA reveals the private keys of accounts, not the phrase. The PQ key sits on a separate, fully hardened path (`m/83696968'/128169'/32'/<index>'`, from BIP-85), so no Ethereum private key leads to it.
-- **The phrase controls both of your keys.** Whoever has it can approve as you in both multisigs. Type it only on a machine you trust, and never into a web page, ours included.
-- **With a hardware wallet,** this means typing its phrase into a computer, which such wallets are meant to avoid. Use a separate phrase for the PQ key if you don't want that.
+- **Sharing a phrase doesn't weaken the PQ side.** Breaking ECDSA reveals the private keys of accounts, not the phrase. The PQ key sits on a separate, fully hardened path (`m/83696968'/128169'/32'/<index>'`, from BIP-85), so no Ethereum private key leads to it.
+- **A shared phrase controls both of your keys.** Whoever has it can approve as you in both multisigs. Type any phrase only on a machine you trust, and never into a web page, ours included.
 - The tool doesn't support the optional BIP-39 passphrase (the "25th word").
 - Key files use scrypt and AES-256-GCM. The phrase and password are never taken as arguments, so they don't end up in shell history. JavaScript can't reliably erase secrets from memory.
 
 ## Deploy
 
-1. Copy [config/local.json](config/local.json) and replace every member. **Its keys derive from public strings, so anyone can sign with them.** Each member needs an EOA and the public key from `pq key show`. Don't create keys with the Python signer under `lib/`: it takes the secret on the command line.
+1. Copy [config/local.json](config/local.json) and replace every member. **Its keys derive from public strings, so anyone can sign with them.** Each member needs an EOA and the public key from `pq key show`. The EOA must have sent at least one transaction and must not delegate to code: an unused address could still turn out to be a smart wallet. Don't create keys with the Python signer under `lib/`: it takes the secret on the command line.
 2. Deploy. This also writes the deployment record and checks the result:
 
    ```sh
@@ -105,7 +109,7 @@ This compares the chain with the record and fails if any of these doesn't hold:
 | R3 | Only SPP can create proposals in the multisigs | Aragon's standard setup lets members do so |
 | R4 | The stage needs both multisigs to approve | |
 | R5 | Proposals can't be edited or canceled | An edit swaps the actions but keeps the approvals |
-| R6 | Every PQ member is our immutable account with the expected key, and every conventional member is an EOA | Otherwise whoever breaks a scheme can lock members out and [freeze governance](#why-the-pq-accounts-are-immutable) |
+| R6 | Every PQ member is our immutable account with the expected key, and every conventional member is a plain EOA: no code, no delegation, and at least one transaction sent | Otherwise whoever breaks a scheme can lock members out and [freeze governance](#why-the-pq-accounts-are-immutable) |
 | R7 | Only the DAO contract can change settings, so every change needs both multisigs, and the contracts are the expected versions | |
 | R8 | Each threshold is below the member count | Otherwise one lost key freezes governance |
 
@@ -152,7 +156,7 @@ Connect a browser wallet such as MetaMask and choose your PQ key file. The page 
 
 - **Run the page yourself, or get it from a host you trust.** A malicious copy could take your key file and password. It still couldn't take your Ethereum key.
 - **Create the key file with `pq key new` first.** The page never asks for a recovery phrase, because then a malicious copy could take both keys.
-- **If MetaMask has turned your account into a "smart account",** it can't submit PQ approvals. Any other account can.
+- **If MetaMask has turned your account into a "smart account",** it can't submit PQ approvals, and it fails the check as a conventional member. Turn that off in MetaMask, or use another account.
 
 ### In the Aragon app
 
@@ -175,7 +179,7 @@ They also warn when:
 
 - an action touches the DAO contract's permissions, SPP or the multisigs' settings;
 - a member change leaves the multisigs with different people, or with a threshold that needs everyone;
-- a new PQ member isn't shown to be an immutable PQ account, or a new conventional member is a contract;
+- a new PQ member isn't shown to be an immutable PQ account, or a new conventional member isn't a plain EOA;
 - some actions are allowed to fail, or the actions would fail if executed now.
 
 They still rely on the RPC for these warnings, the approval counts and the list of proposals. They don't look up unknown functions, so check those yourself.
@@ -217,6 +221,7 @@ Nine PQ approvals, as in a 9-of-17 multisig, cost about 5M gas. The cost of a PQ
 
 ## Trust assumptions and limits
 
+- **This is for the transition period.** It assumes that ordinary Ethereum accounts keep working: members' EOAs approve in the conventional multisig, and an EOA submits each PQ approval, because the PQ accounts only accept calls through EntryPoint v0.9. If Ethereum disables ECDSA accounts, or lets a signature switch off an EOA's key for good, governance must move to a new setup before that takes effect, in a proposal that both multisigs approve. An emergency fork without notice would freeze it.
 - **Losing too many PQ keys freezes governance for good.** The same goes for the ECDSA keys. There is deliberately no fallback, because any ECDSA-only way around the PQ multisig would defeat its purpose. A lost key is replaced by a proposal that both multisigs approve, which works only while enough keys remain.
 - **Breaking one scheme still allows nuisance.** The attacker can create spam proposals, use up nonces and, with ECDSA broken, drain the ETH members use for gas. Members can get around this by submitting privately and signing with a fresh nonce.
 - **The PQ verifier must keep accepting valid signatures.** A bug that rejects them, or a protocol change that makes verification too expensive, would freeze governance. Immutable accounts can't switch verifiers, so governance has to replace the members before that happens.

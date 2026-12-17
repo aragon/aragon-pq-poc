@@ -19,7 +19,7 @@ Run `make test` after any change. Also run `make e2e` after changing the CLI, we
 ## Rules that keep the setup secure
 
 - **PQ accounts stay immutable.** Don't add upgrades, key rotation or a recovery key. Whoever breaks leanSPHINCS could use them to lock members out and freeze governance. Keep `src/pq-account` as close to upstream as possible; see [its README](src/pq-account/README.md).
-- **No ECDSA-only way around the PQ multisig**, including for recovery. Conventional members must be EOAs, not Safes.
+- **No ECDSA-only way around the PQ multisig**, including for recovery. Conventional members must be plain EOAs: no Safes, no EIP-7702 delegation, and an address that has sent a transaction, since an unused one could still become a smart wallet.
 - **The PQ seed comes from the recovery phrase**, never from an Ethereum private key or signature, which an ECDSA break gives away.
 - **Don't change the derivation path**, `m/83696968'/128169'/32'/<index>'`. Members would lose their accounts. Don't move it under `m/44'/60'` either: the last steps there aren't hardened, so one private key and the xpub give the sibling keys. A test pins the result.
 - **A PQ signature authorizes an approval and nothing more.** Keep `tryExecution = false`.

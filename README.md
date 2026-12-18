@@ -22,7 +22,7 @@ flowchart LR
 
 ## Where this fits
 
-This repo implements one of two ways to add PQ protection to a multisig. [docs/pq-aragon.md](docs/pq-aragon.md#options) describes both.
+This repo implements one of two ways to add PQ protection to a multisig. [docs/pq-aragon.md](docs/pq-aragon.md#options) describes both, and [docs/options-tree.md](docs/options-tree.md) helps to choose between them and their variants.
 
 | | Double multisig | Timelock with a PQ accelerator |
 |---|---|---|

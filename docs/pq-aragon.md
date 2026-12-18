@@ -48,7 +48,7 @@ Native onchain PQ signature verification depends on each chain's own migration, 
 
 ## Options
 
-A team makes three choices:
+A team makes three choices. [A decision tree](options-tree.md) leads through them, starting from what the team expects to happen.
 
 1. **The architecture:** a [double multisig](#double-multisig), which prevents forged proposals, or a [timelock with a PQ accelerator](#timelock-with-a-pq-accelerator), which is lighter but relies on reacting to them.
 2. **[Who runs the PQ side](#who-runs-the-pq-side):** the multisig's own members, or Aragon as a service.

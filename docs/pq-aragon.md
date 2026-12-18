@@ -16,7 +16,7 @@ In this document, "broken" means a cryptanalytic break of a signature scheme or 
 
 ### Typical governance setup
 
-The options below target a common pattern: one or more Aragon multisigs on Ethereum, each of which can authorize high-value actions such as upgrading a protocol's contracts. For members using conventional Ethereum accounts, that authority relies on ECDSA signatures.
+The setup below targets a common pattern: one or more Aragon multisigs on Ethereum, each of which can authorize high-value actions such as upgrading a protocol's contracts. For members using conventional Ethereum accounts, that authority relies on ECDSA signatures.
 
 <aside>
 💡
@@ -37,7 +37,7 @@ Native onchain PQ signature verification depends on each chain's own migration, 
 | Staged Proposal Processor (SPP) [1] | Production | Combines multiple approval bodies and stages. Its UI supports the governance flows below. |
 | Onchain PQ verifier | Prototype | EthLabs' leanSPHINCS verifier [2], a hash-based scheme. Unaudited. |
 | Immutable PQ account and signer | Proof of concept | [This repo](../README.md): an ERC-4337 account controlled only by a PQ key, with a command-line tool, a web page and a browser extension for the Aragon app. Tested on Sepolia. Unaudited, and hardware wallets can't produce PQ signatures yet. |
-| Bunker account | Prototypes | Rotates one-use ECDSA keys behind a stable smart-account address. EthLabs' `SimpleBunkerModeAccount` [2] is public and unaudited, and [a test here](../test/Timelock.t.sol) uses it as the accelerator. Aragon's AccountBunker [3] has contracts, with its SDK pending. Member tooling and security review remain to be assessed for both. |
+| Bunker account | Prototypes | Rotates one-use ECDSA keys behind a stable smart-account address. EthLabs' `SimpleBunkerModeAccount` [2] is public and unaudited, and [a test here](../test/Timelock.t.sol) uses it as the PQ approver. Aragon's AccountBunker [3] has contracts, with its SDK pending. Member tooling and security review remain to be assessed for both. |
 
 [1] [Staged Proposal Processor (SPP)](https://ghdocs.aragon.org/spp/1.x/index.html)
 
@@ -45,32 +45,54 @@ Native onchain PQ signature verification depends on each chain's own migration, 
 
 [3] [AccountBunker](https://github.com/aragon/account-bunker/tree/develop)
 
-## Options
+## The setup
 
-A team makes three choices. [A decision tree](options-tree.md) leads through them, starting from what the team expects to happen.
+Everything we recommend is one structure, in which an action can execute in up to two ways:
 
-1. **The architecture:** a [double multisig](#double-multisig), which prevents forged proposals, or a [timelock with a PQ accelerator](#timelock-with-a-pq-accelerator), which is lighter but relies on reacting to them.
-2. **[Who runs the PQ side](#who-runs-the-pq-side):** the multisig's own members, or Aragon as a service.
-3. **[The kind of PQ account](#kinds-of-pq-account):** an immutable PQ account, or a lighter bunker account.
+- **Fast path:** the ECDSA multisig and a **PQ approver** both approve, and the action executes at once.
+- **Slow path, optional:** the ECDSA multisig approves alone. The proposal then waits out a fixed delay, in which it can be cancelled.
 
-Both architectures use the production Aragon Multisig and SPP, and add no new governance logic to them.
+```mermaid
+flowchart BT
+    M["ECDSA multisig<br/>e.g. 4 of 7"] -->|approval| F["Fast path<br/>needs both approvals"]
+    A["PQ approver"] -->|approval| F
+    M -.->|approval| S["Slow path, optional<br/>delay, can be cancelled"]
+    F -->|"executes at once"| D["DAO contract"]
+    S -.->|"executes after the delay"| D
+```
 
-| | Double multisig | Timelock with a PQ accelerator |
+| Who approves | Result |
+| --- | --- |
+| The ECDSA multisig and the PQ approver | Executes at once |
+| The ECDSA multisig alone | Nothing. With a slow path: executes after the delay, unless cancelled |
+| The PQ approver alone | Nothing |
+
+A team sets three things. [A decision tree](options-tree.md) leads through them, starting from what the team expects to happen.
+
+1. **[Whether there is a slow path](#the-slow-path).** Without one, nothing executes without the PQ approver. With one, the ECDSA multisig can still act when the PQ approver can't, and forged ECDSA approvals have to be cancelled in time.
+2. **[The PQ approver](#the-pq-approver):** who runs it, and on what kind of account.
+3. **[Who can cancel](#who-can-cancel)** a proposal on the slow path.
+
+The first setting decides how much freedom the second has:
+
+| | Without a slow path | With a slow path |
 | --- | --- | --- |
-| Principle | Prevents: nothing executes without both schemes | Reacts: forged proposals must be vetoed in time |
-| If ECDSA is broken | Forged proposals can't pass | Forged proposals execute unless vetoed within the delay |
-| If the PQ side is broken | Nothing passes without the ECDSA multisig. Accounts must be immutable, or governance can be frozen | Harmless if the multisig's members hold the veto: the attacker can only speed up proposals that the multisig approved |
-| If the PQ side is unavailable or its keys are lost | Governance is frozen | Proposals wait out the delay |
-| Change for members | A second key, and two approvals per proposal | None |
-| PQ account needed | Immutable PQ account for every member | One light accelerator; a bunker account is enough |
-| New contracts | PQ account and verifier | The accelerator's account |
-| Status | Proof of concept on Sepolia, [in this repo](../README.md) | Proof of concept on Sepolia with a PQ multisig as the accelerator, [in this repo](../README.md#slow-path). Lighter accelerators are [tested on a fork](../test/Timelock.t.sol) only |
+| Also known as | [Double multisig](#double-multisig) | Timelock with a PQ accelerator |
+| Principle | Prevents: nothing executes without both schemes | Reacts: forged proposals must be cancelled in time |
+| If ECDSA is broken | Forged proposals can't pass | Forged proposals execute unless cancelled within the delay |
+| If the PQ approver's scheme is broken | Nothing passes without the ECDSA multisig | Harmless if the multisig's members cancel: the attacker can only speed up proposals that the multisig approved |
+| If the PQ approver is unavailable or its keys are lost | Governance is frozen | Proposals wait out the delay |
+| So the PQ approver must be | A multisig of immutable PQ accounts that the members hold themselves | Anything: that multisig, a single account, a bunker account or a service |
+| Change for members | A second key, and two approvals per proposal | None, if someone else runs the PQ approver |
+| Status | Proof of concept on Sepolia, [in this repo](../README.md) | Proof of concept on Sepolia with the members' PQ multisig as the PQ approver, [in this repo](../README.md#slow-path). Lighter PQ approvers are [tested on a fork](../test/Timelock.t.sol) only |
 
-**We recommend the double multisig as the default**, and the timelock for teams that can't yet ask every member to hold a PQ key. The timelock is best seen as a way to buy time: after an ECDSA break it keeps the setup safe only while someone watches every proposal.
+Both use the production Aragon Multisig and SPP, and add no new governance logic to them. The only new contracts are the PQ account and its verifier.
+
+**We recommend no slow path as the default**, with the members' own PQ multisig as the PQ approver: the double multisig. A slow path is for teams that can't yet ask every member to hold a PQ key, or that fear losing the PQ side more than a forged proposal. It is best seen as a way to buy time: after an ECDSA break it keeps the setup safe only while someone watches every proposal. A team can start with a slow path and a light PQ approver, grow the PQ approver into a multisig of the members, and then remove the slow path.
 
 ### Double multisig
 
-A team with several multisigs applies the same scheme to each. Each high-value action requires approval from two multisigs with the same members but different signature schemes:
+This is the setup without a slow path, where the PQ approver is a second multisig. A team with several multisigs applies the same scheme to each. Each high-value action requires approval from two multisigs with the same members but different signature schemes:
 
 - **Conventional body:** an Aragon Multisig whose members approve from their current ECDSA accounts, as they do today.
 - **PQ body:** a second Aragon Multisig with the same participants, each represented by a PQ smart account. The smart account authorizes an approval only after an onchain PQ verifier has checked the member's PQ signature. PQ smart accounts must be controlled only by PQ keys, with no ECDSA owner, recovery or upgrade path. They must also be immutable, for the reason given in [Accounts must be immutable](#accounts-must-be-immutable). The transaction itself can be submitted by any regular account, since submission carries no authority.
@@ -140,77 +162,63 @@ The same applies to the conventional body. Its members should be plain EOAs, not
 
 **Costs.** Each member needs a PQ smart account and a second key, approves twice, and needs a governance proposal to replace the PQ key. The two multisigs must also be kept in sync operationally: membership changes, key replacements and threshold updates have to be applied to both, and each change needs approval through both bodies so that neither can be altered alone. Nothing onchain enforces this alignment. In the proof of concept, a PQ approval costs about 0.56M gas on Sepolia, and a member's first one about 1.3M because it deploys their account. Four PQ approvals cost about 2.2M gas, which is acceptable for infrequent, high-value actions.
 
-### Timelock with a PQ accelerator
+### The slow path
 
-The existing multisig, its keys and its signing workflow stay as they are. An action can then execute in two ways:
+A slow path lets the ECDSA multisig act without the PQ approver, at the price of a delay. The multisig approves alone, the proposal waits, and it executes unless someone cancels it first.
 
-- **Slow path:** the existing multisig approves alone. The proposal then waits out a fixed delay, during which it can be **vetoed**.
-- **Fast path:** the existing multisig and a PQ **accelerator** both approve, and the action executes at once.
-
-In normal operation the accelerator approves every legitimate proposal, so nothing is delayed. Because the accelerator can't authorize anything by itself, it can be much lighter than a multisig: one account or a small group.
-
-```mermaid
-flowchart BT
-    M["Existing multisig<br/>ECDSA · e.g. 4 of 7"] -->|approval| F["Fast path<br/>needs both approvals"]
-    A["PQ accelerator"] -->|approval| F
-    M -->|approval| S["Slow path<br/>delay, with veto"]
-    V["Whoever holds the veto"] -.->|veto| S
-    F -->|"executes at once"| D["DAO contract"]
-    S -->|"executes after the delay"| D
-```
-
-**It is the double multisig with a fallback.** The fast path is a double multisig whose PQ side may be as small as one account. The slow path adds a way to act without the PQ side, at the price of the delay. A team can therefore start with the timelock and tighten it later: growing the accelerator into a full PQ multisig and then removing the slow path gives the double multisig.
-
-| Who approves | Result |
-| --- | --- |
-| The ECDSA multisig alone | Executes after the delay, unless vetoed |
-| The ECDSA multisig and the accelerator | Executes at once |
-| The accelerator alone | Nothing |
+In normal operation the PQ approver approves every legitimate proposal on the fast path, so nothing is delayed. The slow path is the fallback. Because of it the PQ approver can't block anything, so it can be much lighter than a multisig: one account, a small group or a service.
 
 **What happens when a scheme is broken.**
 
-- **PQ side broken:** a forged approval of the accelerator only speeds up a proposal that the multisig approved. Members keep their own PQ keys, so the fast path keeps working.
-- **PQ side unavailable or its keys lost:** proposals take the slow path, and that includes the proposal that replaces the accelerator. The accelerator therefore doesn't need to be immutable.
-- **ECDSA broken:** the attacker can approve on the slow path with forged signatures. Someone must notice and veto each forged proposal before the delay ends. This includes proposals that change the setup itself, for example one that removes the fast path. Legitimate actions still take the fast path, which the attacker can't use.
+- **PQ scheme broken:** a forged approval only speeds up a proposal that the ECDSA multisig approved. The real PQ keys still work, so the fast path keeps working.
+- **PQ approver unavailable or its keys lost:** proposals take the slow path, and that includes the proposal that replaces the PQ approver. It therefore doesn't need to be immutable.
+- **ECDSA broken:** the attacker can approve on the slow path with forged signatures. Someone must notice and cancel each forged proposal before the delay ends. This includes proposals that change the setup itself, for example one that removes the fast path. Legitimate actions still take the fast path, which the attacker can't use.
 
-**Who holds the veto** is set per setup, and decides what a break can block:
+**Tradeoffs compared with having no slow path.**
 
-| The veto belongs to | If ECDSA is broken | If the PQ side is broken |
+- **Protection depends on detection.** A forged proposal that nobody cancels in time executes. Without a slow path it is blocked without anyone having to act. The delay is the security parameter: it must be long enough for someone to react, each time, for as long as the setup is in use.
+- **The PQ approver must never approve a forged proposal.** After an ECDSA break it is the only thing between a forged proposal and immediate execution, so it has to confirm each proposal with the members through a channel that doesn't rely on ECDSA.
+- **Without the PQ approver, every action waits,** which needs to be reconciled with emergency actions.
+
+#### Who can cancel
+
+This is set per setup, and decides what a break can block:
+
+| Proposals can be cancelled by | If ECDSA is broken | If the PQ scheme is broken |
 | --- | --- | --- |
-| The multisig's members, each alone | The attacker can veto legitimate slow proposals, so only the fast path remains | Harmless |
-| The PQ side | The attacker can't veto anything | The attacker can veto every slow proposal, so only the fast path remains |
+| The ECDSA multisig's members, each alone | The attacker can cancel legitimate slow proposals, so only the fast path remains | Harmless |
+| The PQ approver | The attacker can't cancel anything | The attacker can cancel every slow proposal, so only the fast path remains |
 
-Either way, a veto only stops a proposal on the slow path. The fast path has no veto. **We recommend giving the veto to the multisig's members.** It keeps the promise that a failure of the PQ side costs nothing but time, and an attacker who breaks ECDSA gains only the power to stop slow proposals, which the fast path doesn't need.
+Either way, cancelling only stops a proposal on the slow path. Proposals on the fast path can't be cancelled. **We recommend that the ECDSA multisig's members cancel.** It keeps the promise that a failure of the PQ side costs nothing but time, and an attacker who breaks ECDSA gains only the power to stop slow proposals, which the fast path doesn't need.
 
-**Tradeoffs compared with the double multisig.**
+#### How it is built
 
-- **Protection depends on detection.** A forged proposal that nobody vetoes in time executes. The double multisig blocks it without anyone having to act. The delay is the security parameter: it must be long enough for someone to react, each time, for as long as the setup is in use.
-- **The accelerator must never approve a forged proposal.** After an ECDSA break it is the only thing between a forged proposal and immediate execution, so it has to confirm each proposal with the members through a channel that doesn't rely on ECDSA.
-- **Without the accelerator, every action waits,** which needs to be reconciled with emergency actions.
+It needs no contracts beyond those of the double multisig. Each path is its own SPP on the same DAO contract, and both may execute through it:
 
-**How it is built.** It needs no contracts beyond those of the double multisig. Each path is its own SPP on the same DAO contract, and both may execute through it:
+- **The fast path** has one stage that needs both approvals. The PQ approver is either a PQ multisig or a single account that reports its approval to SPP directly.
+- **The slow path** has two stages. In the first, the ECDSA multisig approves. The second needs no approvals and can't pass before the delay. Cancelling is either SPP's permission to cancel a proposal in that stage, or a body of that stage that vetoes.
 
-- **The fast path** has one stage that needs both approvals, like the double multisig. The accelerator is either a PQ multisig or a single PQ account that reports its approval to SPP directly.
-- **The slow path** has two stages. In the first, the existing multisig approves. The second needs no approvals and can't pass before the delay. A veto is either SPP's permission to cancel a proposal in that stage, or a body of that stage that vetoes.
-
-**What this repo deploys.** With a slow path in its config, the deployment creates both SPPs at once. The accelerator is the members' PQ multisig, and each member of the ECDSA multisig can cancel a waiting proposal. The command-line tool creates, advances, cancels and executes slow proposals, and the check accepts a slow path only if the record declares it. [A deployment on Sepolia](sepolia.md#deployment-with-a-slow-path) has used both paths. An existing double multisig can also add the slow path with a proposal that both multisigs approve, and [a test](../test/Timelock.t.sol) does so, and tries a PQ veto and lighter accelerators. Three things to know when operating it:
+**What this repo deploys.** With a slow path in its config, the deployment creates both SPPs at once. The PQ approver is the members' PQ multisig, and each member of the ECDSA multisig can cancel a waiting proposal. The command-line tool creates, advances, cancels and executes slow proposals, and the check accepts a slow path only if the record declares it. [A deployment on Sepolia](sepolia.md#deployment-with-a-slow-path) has used both paths. A setup without a slow path can also add one later, with a proposal on the fast path. [A test](../test/Timelock.t.sol) does so, and tries the PQ approver as the one who cancels, and lighter PQ approvers. Three things to know when operating it:
 
 - **The delay starts when someone advances the proposal** to the second stage, not when the multisig approves. Anyone can do that.
-- **The path is chosen when a proposal is created.** To accelerate a proposal that is already on the slow path, it is proposed again on the fast path, and the slow one must then be vetoed, or the action runs twice.
-- **The tools support the PQ multisig as the accelerator only.** A single PQ account or a bunker account would need its own signing tool. The web page doesn't show slow proposals.
+- **The path is chosen when a proposal is created.** To speed up a proposal that is already on the slow path, it is proposed again on the fast path, and the slow one must then be cancelled, or the action runs twice.
+- **The tools support the PQ multisig as the PQ approver only.** A single PQ account or a bunker account would need its own signing tool. The web page doesn't show slow proposals.
 
-### Who runs the PQ side
+### The PQ approver
 
-In either architecture, the PQ side can be run by the multisig's own members or by Aragon as a service. Aragon then manages the PQ keys, signing infrastructure and proposal monitoring, so the members need no new keys or tools.
+The PQ approver is whatever gives the second approval on the fast path. Two things are open: who runs it, and what kind of account it signs with. Without a slow path both are fixed, because the PQ approver can then block everything.
 
-| Aragon runs | Aragon can | If Aragon is unavailable | Assessment |
-| --- | --- | --- | --- |
-| The accelerator | Remove the delay from proposals the multisig approved. It can't pass or block anything | Proposals wait out the delay | A good fit. Aragon must confirm each proposal with the members through a channel that doesn't rely on ECDSA |
-| The PQ body of a double multisig | Block every proposal | Governance is frozen | **Risky.** Replacing the PQ body needs the PQ body's approval, so the members can't remove Aragon without Aragon's consent. Any ECDSA-only override would defeat the purpose |
+**Who runs it.**
 
-A team that wants the double multisig should therefore run the PQ body itself, or at least hold enough of its seats to reach the threshold without Aragon.
+| The PQ approver is | Without a slow path | With a slow path |
+| --- | --- | --- |
+| A multisig of all members, each with their own PQ account | The [double multisig](#double-multisig) | The safest fast path, and what this repo deploys |
+| One account, or a small multisig, held by a few members | Not suitable: those few could block everything, and losing their keys freezes governance | A good fit. Fewer people need a PQ key |
+| A service, such as Aragon, that manages the PQ keys, the signing and the monitoring of proposals | **Risky.** Replacing the PQ approver needs its own approval, so the members can't remove the service without its consent. Any ECDSA-only override would defeat the purpose | A good fit: the members need no new keys or tools. The service can only remove the delay from proposals the multisig approved. If it is unavailable, proposals wait out the delay |
 
-### Kinds of PQ account
+Whoever runs it must confirm each proposal with the members through a channel that doesn't rely on ECDSA. A team that wants no slow path should run the PQ multisig itself, or at least hold enough of its seats to reach the threshold without a service.
+
+**What kind of account.**
 
 | | Immutable PQ account | Bunker account |
 | --- | --- | --- |
@@ -218,19 +226,19 @@ A team that wants the double multisig should therefore run the PQ body itself, o
 | Protection | Holds if ECDSA is broken outright | Interim: assumes a key can't be broken between the moment its transaction reveals it and the moment that transaction lands. Submit privately |
 | Cost | About 0.56M gas per approval, and a separate signing tool | Close to a normal transaction. Hardware wallets can sign, but a tool must keep track of the keys |
 | Risk of lockout | None from signatures: nothing can change the account | A mistake during rotation can lock the owner out. EthLabs' account keeps a spare emergency key for that |
-| Use for | Members of the PQ body, and the accelerator | The accelerator only |
+| Use for | Any PQ approver | A PQ approver in a setup with a slow path only |
 
-A bunker account is the lightweight choice for the accelerator, where losing the account costs only a delay. We don't propose it for the PQ body of a double multisig: there, accounts [must be immutable](#accounts-must-be-immutable), and an account that changes its key on every use needs a separate analysis. EthLabs' bunker account can also be upgraded by its owner, which is acceptable for an accelerator and not for a member of the PQ body.
+A bunker account is the lightweight choice where losing the account costs only a delay. We don't propose it without a slow path: there, accounts [must be immutable](#accounts-must-be-immutable), and an account that changes its key on every use needs a separate analysis. EthLabs' bunker account can also be upgraded by its owner, which is acceptable with a slow path and not without one.
 
 ## Alternatives considered
 
-| Approach | Idea | Why it isn't one of the options |
+| Approach | Idea | Why we don't recommend it |
 | --- | --- | --- |
 | PQ smart accounts as the only multisig members | Replace the ECDSA members of the existing multisig with PQ accounts | Relies on a PQ scheme that is not yet battle-tested: a flaw in it would compromise governance directly |
 | Dual-key account per member | Each member of a single multisig is an account that needs an ECDSA and a PQ signature | Puts new account code in front of both schemes, and each account is controlled by its member. It must be immutable and verified, as below |
 | [One multisig of 2-of-2 Safes](#one-multisig-of-2-of-2-safes) | The same, built from existing contracts | Each member can remove the PQ requirement from their own Safe, and the multisig can only react |
 | Combined signature checks in a custom plugin | One plugin counts a member only when they provide both signatures, so membership and approvals stay aligned by design | Requires contract development, signing integration and security review of new governance code |
-| Veto-only PQ stage | A PQ body that can veto but not accelerate | Every action waits for the full window, and whoever breaks the PQ scheme can veto everything, including the proposal that removes the vetoer |
+| A slow path only, which the PQ side can cancel | No fast path: a PQ body can stop proposals but not approve them | Every action waits for the full delay, and whoever breaks the PQ scheme can cancel everything, including the proposal that removes the PQ body |
 
 ### One multisig of 2-of-2 Safes
 

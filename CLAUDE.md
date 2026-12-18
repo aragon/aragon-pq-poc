@@ -1,6 +1,6 @@
 # Working on this repo
 
-A proof of concept of multisig governance where every action needs approval from both an ECDSA multisig and a post-quantum (PQ) one. Read [README.md](README.md) first: it covers the design, the security requirements (R1 to R9), the commands and the layout. [docs/pq-aragon.md](docs/pq-aragon.md) explains why this design was chosen. This file holds what you need to change the code safely.
+A proof of concept of multisig governance where every action needs approval from both an ECDSA multisig and a post-quantum (PQ) one, the "PQ approver". An optional slow path lets the ECDSA multisig act alone after a delay. Read [README.md](README.md) first: it covers the design, the security requirements (R1 to R9), the commands and the layout. [docs/pq-aragon.md](docs/pq-aragon.md) explains why this design was chosen. This file holds what you need to change the code safely.
 
 ## Commands
 
@@ -105,7 +105,7 @@ No bundler or paymaster is needed: both gas prices are zero and any EOA calls `E
 - **Don't take gas figures from Forge.** It leaves out Amsterdam's state gas and reports far too little. Read receipts from anvil, as `make e2e` does.
 - **Don't use anvil's default accounts on a fork.** They have EIP-7702 code on Sepolia, so they can't submit UserOperations.
 - **`test/SlowPath.t.sol` tests a deployment with a slow path**, and `test/e2e.sh` runs one through the CLI. On anvil, pass the delay with `evm_increaseTime` and mine a block.
-- **`test/Timelock.t.sol` tests other ways to build the timelock:** a slow path added to a running setup, a PQ veto, and a single PQ account or EthLabs' bunker account as the accelerator. Its record doesn't declare the slow path, so the check rejects it on purpose. Don't carry anything from it into the deployment.
+- **`test/Timelock.t.sol` tests other settings of the setup:** a slow path added to a running setup, the PQ multisig as the one that stops slow proposals, and a single PQ account or EthLabs' bunker account as the PQ approver. Its record doesn't declare the slow path, so the check rejects it on purpose. Don't carry anything from it into the deployment.
 - **The Python signer under `lib/` is for tests only.** It takes the seed on the command line. Our signer is tested against it and its 35 vectors.
 - The default RPC is `https://ethereum-sepolia-rpc.publicnode.com`. Its nodes can be a block or two apart, so scripts that read right after a write must wait or retry.
 - The container's home folder is lost on rebuild, including `~/.foundry/keystores`.

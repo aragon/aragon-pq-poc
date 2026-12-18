@@ -8,14 +8,15 @@ interface IBunkerFactory {
     function getAddress(address[] calldata keys, uint256 salt) external view returns (address);
 }
 
-/// @notice Feasibility of a "timelock with a PQ accelerator" from deployed Aragon contracts only.
+/// @notice Other settings of the setup, built from deployed Aragon contracts only: a slow path added
+///         later, the PQ side stopping slow proposals, and lighter PQ approvers.
 ///
 /// It is built as two ways to execute on the same DAO contract:
 ///  - Fast: the setup this repo deploys. Both multisigs approve, and the action executes at once.
 ///  - Slow: a second SPP. The conventional multisig approves alone, then the proposal waits out a
 ///    delay in which the PQ side can stop it.
 ///
-/// Accelerating a proposal means taking the fast path. Who may stop a slow proposal is a choice:
+/// Speeding up a proposal means taking the fast path. Who may stop a slow proposal is a choice:
 /// here the PQ multisig can veto it, and each conventional member and one PQ account can cancel it.
 ///
 /// This is not the setup the repo deploys: the slow path lets ECDSA approvals alone execute.
@@ -295,9 +296,9 @@ contract TimelockTest is ForkBase {
         assertEq(target.value(), 7);
     }
 
-    /// Accelerating means proposing the same action on the fast path. The slow proposal stays
+    /// Speeding up means proposing the same action on the fast path. The slow proposal stays
     /// alive, so it has to be cancelled, or the action runs twice.
-    function testAcceleratedActionRunsTwiceUnlessTheSlowProposalIsCancelled() public {
+    function testAnActionMovedToTheFastPathRunsTwiceUnlessTheSlowProposalIsCancelled() public {
         uint256 slowId = _proposeSlow(7);
         _approveAndStartDelay(slowId);
 
@@ -345,11 +346,11 @@ contract TimelockTest is ForkBase {
         assertFalse(dao.hasPermission(address(dao), address(spp), Permissions.EXECUTE, ""));
     }
 
-    // ------------------------------------------------------------ a single accelerator
+    // ------------------------------------------------------------ a single account as the PQ approver
 
     /// The light variant: the fast path needs the conventional multisig and one account, with no
     /// PQ multisig. The account is a "manual" body that reports its approval to SPP itself.
-    function _installLightFastPath(address accelerator) private returns (IStagedProposalProcessor light) {
+    function _installLightFastPath(address approver) private returns (IStagedProposalProcessor light) {
         IStagedProposalProcessor.Stage[] memory stages = new IStagedProposalProcessor.Stage[](1);
         stages[0] = IStagedProposalProcessor.Stage({
             bodies: new IStagedProposalProcessor.Body[](2),
@@ -368,10 +369,7 @@ contract TimelockTest is ForkBase {
             resultType: IStagedProposalProcessor.ResultType.Approval
         });
         stages[0].bodies[1] = IStagedProposalProcessor.Body({
-            addr: accelerator,
-            isManual: true,
-            tryAdvance: false,
-            resultType: IStagedProposalProcessor.ResultType.Approval
+            addr: approver, isManual: true, tryAdvance: false, resultType: IStagedProposalProcessor.ResultType.Approval
         });
         Action[] memory install;
         (light, install) = _prepare(
@@ -409,11 +407,11 @@ contract TimelockTest is ForkBase {
         }
     }
 
-    function testOnePqAccountCanBeTheAccelerator() public {
+    function testOnePqAccountCanBeThePqApprover() public {
         IStagedProposalProcessor light = _installLightFastPath(guardian);
         (uint256 id, bytes memory report) = _proposeLight(light, 9);
 
-        // The accelerator alone gets nowhere.
+        // The PQ approver alone gets nowhere.
         assertTrue(_runPq(0, address(light), report));
         assertFalse(light.canExecute(id));
 
@@ -476,9 +474,9 @@ contract TimelockTest is ForkBase {
         op.accountGasLimits = bytes32((uint256(3_000_000) << 128) | uint256(8_000_000));
     }
 
-    /// The accelerator of the light fast path is EthLabs' bunker account, taken as it is. It signs
+    /// The PQ approver of the light fast path is EthLabs' bunker account, taken as it is. It signs
     /// with ECDSA, so it relies on a key not being broken between its first use and inclusion.
-    function testABunkerAccountCanBeTheAccelerator() public {
+    function testABunkerAccountCanBeThePqApprover() public {
         address helper = _create(_ethlabsCode("FrameOps.yul/FrameOps.json"));
         address ecdsaVerifier = _create(_ethlabsCode("EcdsaProofVerifier.sol/EcdsaProofVerifier.json"));
         IBunkerFactory factory = IBunkerFactory(

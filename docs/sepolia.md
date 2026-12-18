@@ -34,7 +34,7 @@ An earlier deployment, [`0x585A…D84F`](https://sepolia.etherscan.io/address/0x
 
 ## Deployment with a slow path
 
-A second test deployment, live since 18 December 2026, with the same members and keys. It is the double multisig plus a [slow path](../README.md#slow-path): proposals created on it need the conventional multisig only and can be executed 10 minutes later, unless a conventional member cancels them. That makes it a [timelock with a PQ accelerator](pq-aragon.md#timelock-with-a-pq-accelerator), where the PQ multisig is the accelerator. The delay is short so that it can be tried out. [deployments/sepolia-slow.json](../deployments/sepolia-slow.json) is the full record, made from [config/sepolia-slow.json](../config/sepolia-slow.json).
+A second test deployment, live since 18 December 2026, with the same members and keys. It is the double multisig plus a [slow path](../README.md#slow-path): proposals created on it need the conventional multisig only and can be executed 10 minutes later, unless a conventional member cancels them. [The design document](pq-aragon.md#the-slow-path) explains what that changes. The delay is short so that it can be tried out. [deployments/sepolia-slow.json](../deployments/sepolia-slow.json) is the full record, made from [config/sepolia-slow.json](../config/sepolia-slow.json).
 
 | Contract | Address |
 |---|---|

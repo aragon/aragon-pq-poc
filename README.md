@@ -16,25 +16,25 @@ flowchart LR
     S -->|execute| D["DAO contract"]
 ```
 
-[docs/pq-aragon.md](docs/pq-aragon.md) explains why and compares the options. [docs/sepolia.md](docs/sepolia.md) has the live deployment and its runbook. [CLAUDE.md](CLAUDE.md) has the technical notes for changing the code, for people and coding agents alike.
+[docs/pq-aragon.md](docs/pq-aragon.md) explains why and describes the settings. [docs/sepolia.md](docs/sepolia.md) has the live deployment and its runbook. [CLAUDE.md](CLAUDE.md) has the technical notes for changing the code, for people and coding agents alike.
 
 > **Not for production.** The PQ verifier comes from [EthLabs' prototype](https://github.com/ethlabs-org/PQAI-Accounts), and the PQ account is our modified copy of theirs. Both are unaudited, and so is the rest of this repo, including its own PQ signer. A [test deployment runs on Sepolia](docs/sepolia.md).
 
 ## Where this fits
 
-This repo implements one of two ways to add PQ protection to a multisig. [docs/pq-aragon.md](docs/pq-aragon.md#options) describes both, and [docs/options-tree.md](docs/options-tree.md) helps to choose between them and their variants.
+The design is one structure with up to two ways to execute. [docs/pq-aragon.md](docs/pq-aragon.md#the-setup) describes it, and [docs/options-tree.md](docs/options-tree.md) helps to choose its settings.
 
-| | Double multisig | Timelock with a PQ accelerator |
+- **Fast path:** the ECDSA multisig and a **PQ approver** both approve, and the action executes at once.
+- **Slow path, optional:** the ECDSA multisig approves alone. The proposal then waits out a delay, in which it can be cancelled.
+
+| Setting | Choices | In this repo |
 |---|---|---|
-| How it works | Every action needs an ECDSA multisig and a PQ multisig | The existing multisig approves. Proposals then wait out a delay in which they can be vetoed, unless a PQ account approves too. It is a double multisig with a slow path that needs no PQ approval |
-| If ECDSA is broken | Forged proposals can't pass | Forged proposals execute unless they are vetoed in time |
-| Cost | Every member holds a PQ key and approves twice | Nothing changes for members. One light PQ account is enough |
-| In this repo | **Yes, the default** | As an option: the double multisig deployed with a [slow path](#slow-path), so the PQ multisig is the accelerator |
+| The slow path | None, so that forged ECDSA approvals can't pass anything. Or one, so that the ECDSA multisig can still act when the PQ approver can't, while forged proposals have to be cancelled in time | **None by default.** [Optional](#slow-path) at deployment |
+| The PQ approver | A PQ multisig of all members, an account of a few members, or a service. Without a slow path it has to be the first, because it can block everything | **The PQ multisig**, with the same members as the ECDSA one. A lighter one is only [tested](test/Timelock.t.sol) |
+| The PQ approver's accounts | The immutable PQ account built here, or a lighter "bunker" account that uses each ECDSA key once. The latter only with a slow path | **The immutable PQ account** |
+| Who can cancel a slow proposal | The ECDSA multisig's members, or the PQ approver | **Each member of the ECDSA multisig** |
 
-Two more choices apply to both:
-
-- **Who runs the PQ side:** the multisig's members, or Aragon as a service. Outsourcing fits the accelerator, which can't pass or block anything. Outsourcing the PQ multisig is risky, because the members couldn't remove the provider without its consent.
-- **The kind of PQ account:** the immutable PQ account built here, or a lighter "bunker" account that uses each ECDSA key once. The latter suits only the accelerator.
+Without a slow path, this is the **double multisig**, which the rest of this page describes first. With one, it is also known as a timelock with a PQ accelerator.
 
 ## Why the PQ accounts are immutable
 
@@ -94,7 +94,7 @@ The tool asks for the phrase, shows the Ethereum address it belongs to so you ca
 
 PQ accounts don't exist yet at this point. Their addresses are known in advance, and each one is deployed by its member's first approval.
 
-**A slow path is optional.** Add `"slowPath": { "delay": <seconds>, "metadata": "" }` to the config, as in [config/local-slow.json](config/local-slow.json), and the deployment gets a second SPP that needs the conventional multisig only. It turns the setup into the [timelock with a PQ accelerator](docs/pq-aragon.md#timelock-with-a-pq-accelerator): **ECDSA approvals alone can then execute, after the delay.** Leave it out unless you accept that. See [Slow path](#slow-path).
+**A slow path is optional.** Add `"slowPath": { "delay": <seconds>, "metadata": "" }` to the config, as in [config/local-slow.json](config/local-slow.json), and the deployment gets a second SPP that needs the conventional multisig only. [The design document](docs/pq-aragon.md#the-slow-path) explains the tradeoff: **ECDSA approvals alone can then execute, after the delay.** Leave it out unless you accept that. See [Slow path](#slow-path).
 
 ## Check
 
@@ -259,8 +259,8 @@ Nine PQ approvals, as in a 9-of-17 multisig, cost about 5M gas. The cost of a PQ
 ## What has been tested
 
 - **On a local fork of Sepolia,** by `make test` and `make e2e`: deployment, approvals, execution, member changes, the check, the web page and the extension. The tests also confirm that neither multisig can act alone, and that the check notices broken requirements.
-- **The slow path,** by the same two commands: deployment, the delay, canceling, execution and the check. With it the setup is a timelock whose accelerator is the PQ multisig.
-- **Other accelerators for the timelock,** on the fork only: [a test](test/Timelock.t.sol) uses a single PQ account and EthLabs' bunker account, and adds a slow path to a running setup. The tools don't support those.
+- **The slow path,** by the same two commands: deployment, the delay, canceling, execution and the check.
+- **Lighter PQ approvers,** on the fork only: [a test](test/Timelock.t.sol) uses a single PQ account and EthLabs' bunker account next to a slow path, and adds a slow path to a running setup. The tools don't support those.
 - **The PQ signer** matches EthLabs' 35 test vectors, and the onchain verifier accepts its signatures.
 - **On Sepolia:** [a proposal approved by both multisigs and executed](docs/sepolia.md#first-proposal), and a PQ approval made from the Aragon app with a real browser wallet paying. [A second deployment](docs/sepolia.md#deployment-with-a-slow-path) has a slow path: one slow proposal was executed after its delay, one was canceled by a member, and one took the fast path.
 

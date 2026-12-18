@@ -13,10 +13,15 @@ const USAGE = `Usage:
 
   pq proposal list <record.json>
   pq proposal show <record.json> <id>
-  pq proposal create <record.json> <actions.json> [--metadata <text>] <wallet>
+  pq proposal create <record.json> <actions.json> [--metadata <text>] [--slow] <wallet>
   pq proposal change-members <record.json> --new-record <file> <changes> <wallet>
   pq proposal approve <record.json> <id> <wallet>
   pq proposal execute <record.json> <id> <wallet>
+
+Only in a setup with a slow path, for proposals created with --slow. They need the conventional multisig
+only, and then wait out a delay:
+  pq proposal advance <record.json> <id> <wallet>   start the delay of an approved proposal
+  pq proposal cancel <record.json> <id> <wallet>    stop it, as a conventional member
 
 <record.json> is the deployment record. Proposal commands also need --rpc-url <url>, or ETH_RPC_URL.
 
@@ -50,6 +55,7 @@ function parse(args: string[]) {
         'rpc-url': text,
         'pq-key': text,
         metadata: text,
+        slow: flag,
         add: { ...text, multiple: true },
         remove: { ...text, multiple: true },
         'conventional-threshold': text,
@@ -88,11 +94,12 @@ const COMMANDS: Record<string, { args: number; options: Option[]; run(args: stri
   },
   'proposal create': {
     args: 2,
-    options: ['rpc-url', 'pq-key', 'metadata', ...WALLET],
+    options: ['rpc-url', 'pq-key', 'metadata', 'slow', ...WALLET],
     run: async ([r, file], o) =>
       proposal.create(await context(r, o), sender(o), {
         actions: await proposal.readActions(file),
         metadata: proposal.textMetadata(o.metadata ?? ''),
+        slow: o.slow,
       }),
   },
   'proposal change-members': {
@@ -113,6 +120,16 @@ const COMMANDS: Record<string, { args: number; options: Option[]; run(args: stri
     args: 2,
     options: ['rpc-url', 'pq-key', ...WALLET],
     run: async ([r, id], o) => proposal.approve(await context(r, o), sender(o), proposal.parseId(id)),
+  },
+  'proposal advance': {
+    args: 2,
+    options: ['rpc-url', ...WALLET],
+    run: async ([r, id], o) => proposal.advance(await context(r, o), sender(o).wallet, proposal.parseId(id)),
+  },
+  'proposal cancel': {
+    args: 2,
+    options: ['rpc-url', ...WALLET],
+    run: async ([r, id], o) => proposal.cancel(await context(r, o), sender(o).wallet, proposal.parseId(id)),
   },
   'proposal execute': {
     args: 2,

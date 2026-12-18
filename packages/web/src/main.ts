@@ -7,6 +7,7 @@ import {
   fromHex,
   isOpen,
   type Keystore,
+  formatDelay,
   listProposals,
   loadProposal,
   multisigAbi,
@@ -17,6 +18,7 @@ import {
   type Proposal,
   requireOperationSuccess,
   revertReason,
+  slowPath,
   sppAbi,
   STATE_TEXT,
 } from '@pq-aragon/core'
@@ -33,6 +35,7 @@ declare const DEFAULT_RPC: string
 declare const APP_ORIGIN: string
 
 const record = parseRecord(RECORD)
+const slow = slowPath(record)
 const RPC_KEY = 'pq-aragon rpc'
 const KEY_FILE_KEY = 'pq-aragon key file'
 
@@ -282,7 +285,19 @@ function render() {
   const settingsOpen = document.querySelector<HTMLDetailsElement>('#settings')?.open
 
   app.replaceChildren(
-    h('header', {}, h('h1', {}, 'DAO approvals'), h('p', { className: 'muted' }, `DAO ${record.dao}, chain ${record.chainId}`)),
+    h(
+      'header',
+      {},
+      h('h1', {}, 'DAO approvals'),
+      h('p', { className: 'muted' }, `DAO ${record.dao}, chain ${record.chainId}`),
+      slow &&
+        h(
+          'p',
+          { id: 'slow-path', className: 'notice' },
+          `This setup has a slow path. Proposals on it need the conventional multisig only, and can be executed ` +
+            `${formatDelay(slow.delay)} later unless a member cancels them. This page doesn't show them: use the command line.`,
+        ),
+    ),
     viewIdentity(),
     viewMain(),
     viewSettings(settingsOpen ?? false),

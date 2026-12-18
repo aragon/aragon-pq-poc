@@ -13,6 +13,7 @@ FORK_URL="${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}"
 PASSWORD='e2e test password' # of the key files below, whose seeds are public anyway
 tmp="$(mktemp -d)"
 record=deployments/local/e2e.json
+slow_record=deployments/local/e2e-slow.json
 
 fail() { echo "E2E FAILED: $*" >&2; exit 1; }
 key() { cast keccak "pq-aragon test $1"; }
@@ -45,7 +46,7 @@ can_execute() { call "$SPP" 'canExecute(uint256)(bool)' "$ID"; }
 
 # ---------------------------------------------------------------- setup
 anvil --port "$PORT" --fork-url "$FORK_URL" >"$tmp/anvil.log" 2>&1 &
-trap 'kill %1 2>/dev/null || true; rm -rf "$tmp" "$record"' EXIT
+trap 'kill %1 2>/dev/null || true; rm -rf "$tmp" "$record" "$slow_record"' EXIT
 for _ in $(seq 60); do cast block-number >/dev/null 2>&1 && break; sleep 0.5; done
 cast block-number >/dev/null || { cat "$tmp/anvil.log" >&2; fail "anvil didn't start"; }
 
@@ -133,6 +134,66 @@ pq "list" list "$record"
 node packages/web/test/e2e.ts "$record" "$ETH_RPC_URL" "$tmp" "$PASSWORD" "$ID" "${E2E_SCREENSHOTS:-}" || fail "web page"
 [ "$(cast balance "$RECIPIENT")" = 4000 ] || fail "the web page didn't execute the proposal"
 echo "The web page works"
+
+# ---------------------------------------------------------------- a second setup, with a slow path
+rm -f "$slow_record"
+scripts/deploy.sh config/local-slow.json "$slow_record" --rpc-url "$ETH_RPC_URL" --private-key "$DEPLOYER" >"$tmp/deploy.log" 2>&1 \
+  || { cat "$tmp/deploy.log" >&2; fail "deployment with a slow path"; }
+SLOW="$(jq -er .slowSpp "$slow_record")" SLOW_DAO="$(jq -er .dao "$slow_record")"
+fund "$SLOW_DAO"
+hash="$(jq -r '.transactions[] | select(.contractName == "GovernanceDeployment") | .hash' broadcast/Deploy.s.sol/11155111/run-latest.json)"
+printf '%12s  %s\n' "$(cast receipt "$hash" gasUsed)" "deployment transaction, with a slow path"
+
+slow_proposal() {
+  transfer "$1"
+  pq "create slow proposal" create "$slow_record" "$tmp/actions.json" --slow --metadata "Slow payment" --private-key "$(key alice)"
+  expect "needs the conventional multisig only"
+  created
+}
+refuse "no slow path" create "$record" "$tmp/actions.json" --slow --private-key "$(key alice)"
+slow_proposal 5000
+pq "ECDSA approval of a slow proposal (alice)" approve "$slow_record" "$ID" --private-key "$(key alice)"
+refuse "can't advance" advance "$slow_record" "$ID" --private-key "$SUBMITTER"
+refuse "takes no PQ approvals" approve "$slow_record" "$ID" $(as_pq bob)
+pq "ECDSA approval of a slow proposal (bob)" approve "$slow_record" "$ID" --private-key "$(key bob)"
+expect "Start the delay"
+refuse "can't execute" execute "$slow_record" "$ID" --private-key "$SUBMITTER"
+refuse "can't be canceled yet" cancel "$slow_record" "$ID" --private-key "$(key bob)"
+pq "start the delay" advance "$slow_record" "$ID" --private-key "$SUBMITTER"
+refuse "in its delay" execute "$slow_record" "$ID" --private-key "$SUBMITTER"
+PAID="$ID"
+
+slow_proposal 7000
+for name in alice bob; do pq "ECDSA approval ($name)" approve "$slow_record" "$ID" --private-key "$(key $name)"; done
+pq "start the delay" advance "$slow_record" "$ID" --private-key "$SUBMITTER"
+refuse "DaoUnauthorized" cancel "$slow_record" "$ID" --private-key "$SUBMITTER"
+pq "cancel (bob)" cancel "$slow_record" "$ID" --private-key "$(key bob)"
+CANCELED="$ID"
+
+# Both multisigs can still act at once.
+transfer 6000
+pq "create proposal on the fast path" create "$slow_record" "$tmp/actions.json" --private-key "$(key alice)"
+created
+for name in alice bob; do
+  pq "ECDSA approval ($name)" approve "$slow_record" "$ID" --private-key "$(key $name)"
+  pq "PQ approval ($name)" approve "$slow_record" "$ID" $(as_pq $name)
+done
+pq "execute on the fast path" execute "$slow_record" "$ID" --private-key "$SUBMITTER"
+[ "$(cast balance "$RECIPIENT")" = 10000 ] || fail "the fast path of the second setup had no effect"
+
+cast rpc evm_increaseTime 600 >/dev/null; cast rpc anvil_mine >/dev/null
+pq "execute after the delay" execute "$slow_record" "$PAID" --private-key "$SUBMITTER"
+[ "$(cast balance "$RECIPIENT")" = 15000 ] || fail "the slow proposal had no effect"
+refuse "canceled" execute "$slow_record" "$CANCELED" --private-key "$SUBMITTER"
+pq "list" list "$slow_record"
+[ "$(grep -c 'slow path:' "$tmp/pq")" = 2 ] || fail "there should be two slow proposals"
+
+scripts/check.sh "$slow_record" --rpc-url "$ETH_RPC_URL" >"$tmp/check.log" 2>&1 || { cat "$tmp/check.log" >&2; fail "the setup with a slow path should pass"; }
+cast rpc anvil_impersonateAccount "$SLOW_DAO" >/dev/null
+cast send "$SLOW_DAO" 'grant(address,address,bytes32)' "$SLOW" "$(cast wallet address "$SUBMITTER")" "$(cast keccak CANCEL_PERMISSION)" --from "$SLOW_DAO" --unlocked >/dev/null
+if scripts/check.sh "$slow_record" --rpc-url "$ETH_RPC_URL" >"$tmp/check.log" 2>&1; then fail "the check missed another canceler"; fi
+grep -q 'FAIL \[R9\]' "$tmp/check.log" || { tail -5 "$tmp/check.log" >&2; fail "the check failed for another reason"; }
+echo "The slow path works"
 
 # ---------------------------------------------------------------- check
 cast rpc anvil_impersonateAccount "$DAO" >/dev/null

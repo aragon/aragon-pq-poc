@@ -45,6 +45,8 @@ library Deployer {
         p.minAdvance = c.minAdvance;
         p.voteDuration = c.voteDuration;
         p.maxAdvance = c.maxAdvance;
+        p.slowDelay = c.slowDelay;
+        p.slowSppMetadata = bytes(c.slowSppMetadata);
         p.daoMetadata = bytes(c.daoMetadata);
         p.sppMetadata = bytes(c.sppMetadata);
     }

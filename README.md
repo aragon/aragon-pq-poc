@@ -26,10 +26,10 @@ This repo implements one of two ways to add PQ protection to a multisig. [docs/p
 
 | | Double multisig | Timelock with a PQ accelerator |
 |---|---|---|
-| How it works | Every action needs an ECDSA multisig and a PQ multisig | The existing multisig approves. Proposals then wait out a delay, unless a PQ account accelerates them. Members can veto during the delay |
-| If ECDSA is broken | Forged proposals can't pass | Forged proposals execute unless members veto them in time |
+| How it works | Every action needs an ECDSA multisig and a PQ multisig | The existing multisig approves. Proposals then wait out a delay in which they can be vetoed, unless a PQ account approves too. It is a double multisig with a slow path that needs no PQ approval |
+| If ECDSA is broken | Forged proposals can't pass | Forged proposals execute unless they are vetoed in time |
 | Cost | Every member holds a PQ key and approves twice | Nothing changes for members. One light PQ account is enough |
-| In this repo | **Yes, all the code here** | No. Designed, not built |
+| In this repo | **Yes, the default** | As an option: the double multisig deployed with a [slow path](#slow-path), so the PQ multisig is the accelerator |
 
 Two more choices apply to both:
 
@@ -94,6 +94,8 @@ The tool asks for the phrase, shows the Ethereum address it belongs to so you ca
 
 PQ accounts don't exist yet at this point. Their addresses are known in advance, and each one is deployed by its member's first approval.
 
+**A slow path is optional.** Add `"slowPath": { "delay": <seconds>, "metadata": "" }` to the config, as in [config/local-slow.json](config/local-slow.json), and the deployment gets a second SPP that needs the conventional multisig only. It turns the setup into the [timelock with a PQ accelerator](docs/pq-aragon.md#timelock-with-a-pq-accelerator): **ECDSA approvals alone can then execute, after the delay.** Leave it out unless you accept that. See [Slow path](#slow-path).
+
 ## Check
 
 ```sh
@@ -105,13 +107,14 @@ This compares the chain with the record and fails if any of these doesn't hold:
 | | Requirement | Why |
 |---|---|---|
 | R1 | Neither multisig can execute on the DAO contract | Aragon's standard setup allows it. That multisig could then act alone |
-| R2 | Only SPP can execute on the DAO contract, and only that contract has root | Any other holder bypasses both multisigs |
+| R2 | Only SPP can execute on the DAO contract, and only that contract has root. A slow path counts only if the record declares it | Any other holder bypasses both multisigs |
 | R3 | Only SPP can create proposals in the multisigs | Aragon's standard setup lets members do so |
 | R4 | The stage needs both multisigs to approve | |
 | R5 | Proposals can't be edited or canceled | An edit swaps the actions but keeps the approvals |
 | R6 | Every PQ member is our immutable account with the expected key, and every conventional member is a plain EOA: no code, no delegation, and at least one transaction sent | Otherwise whoever breaks a scheme can lock members out and [freeze governance](#why-the-pq-accounts-are-immutable) |
 | R7 | Only the DAO contract can change settings, so every change needs both multisigs, and the contracts are the expected versions | |
 | R8 | Each threshold is below the member count | Otherwise one lost key freezes governance |
+| R9 | A slow path, if the record has one, needs the conventional multisig's approval and then the recorded delay. During the delay, conventional members can cancel, and nobody else can | It executes without the PQ multisig, so the delay and the right to cancel are all that protects it |
 
 Run it after deploying and after every governance change. After a member or threshold change, switch to the [new record](#replace-a-member-or-change-a-threshold). Until then the check reports the difference.
 
@@ -200,6 +203,25 @@ Use `--conventional-threshold <n>` and `--pq-threshold <n>` for thresholds. Then
 
 **Removed members can still approve proposals created before their removal**, until those expire. If you are replacing a compromised key, look at the open proposals too.
 
+### Slow path
+
+Only in a setup [deployed with one](#deploy). A slow proposal needs the conventional multisig only. It can be executed once its delay is over, unless a conventional member cancels it first.
+
+```sh
+scripts/pq proposal create  $record actions.json --slow --metadata "Replace the PQ members" --account alice
+scripts/pq proposal approve $record <id> --account alice      # conventional multisig only
+scripts/pq proposal advance $record <id> --account anyone     # starts the delay
+scripts/pq proposal cancel  $record <id> --account bob        # any conventional member, from then on
+scripts/pq proposal execute $record <id> --account anyone     # after the delay
+```
+
+- **It is the fallback for a PQ side that no longer works**, for example after lost PQ keys. While both multisigs work, use the normal commands: those proposals execute at once and can't be canceled.
+- **Someone has to watch it.** With ECDSA broken, an attacker can pass slow proposals with forged approvals, including ones that change the setup. `pq proposal list` shows them. Each one must be canceled before its delay ends.
+- **Any single conventional member can cancel**, and so can whoever forges that member's signature. That blocks only the slow path.
+- **The delay starts with `advance`**, not with the last approval. Anyone can send it.
+- **A proposal stays on the path it was created on.** To speed one up, create it again without `--slow` and cancel the slow one, or the action runs twice.
+- **The web page and the Aragon extension don't show slow proposals.** The page says so when the setup has a slow path.
+
 ### Gas
 
 Measured with `make e2e` under the rules of the Amsterdam fork, which Sepolia activated in October 2026. Mainnet hasn't activated it yet.
@@ -214,15 +236,18 @@ Measured with `make e2e` under the rules of the Amsterdam fork, which Sepolia ac
 | Execute a simple transfer | 0.33M |
 | Propose replacing a member in both multisigs | 5.3M |
 | Execute that replacement | 1.2M |
-| Deploy the DAO contract, SPP and both multisigs | 21.1M |
+| Deploy the DAO contract, SPP and both multisigs | 21.3M |
+| The same with a slow path | 25.6M |
+| Create a slow proposal | 1.81M |
+| Start the delay, cancel or execute a slow proposal | 0.08–0.1M |
 | Deploy the PQ account factory, once per network | 9.4M |
 
 Nine PQ approvals, as in a 9-of-17 multisig, cost about 5M gas. The cost of a PQ approval is its calldata: Amsterdam charges at least 64 gas per byte and the signature alone is 7,740 bytes.
 
 ## Trust assumptions and limits
 
-- **This is for the transition period.** It assumes that ordinary Ethereum accounts keep working: members' EOAs approve in the conventional multisig, and an EOA submits each PQ approval, because the PQ accounts only accept calls through EntryPoint v0.9. If Ethereum disables ECDSA accounts, or lets a signature switch off an EOA's key for good, governance must move to a new setup before that takes effect, in a proposal that both multisigs approve. An emergency fork without notice would freeze it.
-- **Losing too many PQ keys freezes governance for good.** The same goes for the ECDSA keys. There is deliberately no fallback, because any ECDSA-only way around the PQ multisig would defeat its purpose. A lost key is replaced by a proposal that both multisigs approve, which works only while enough keys remain.
+- **This is for the transition period.** It assumes that ordinary Ethereum accounts keep working: members' EOAs approve in the conventional multisig, and an EOA submits each PQ approval, because the PQ accounts only accept calls through EntryPoint v0.9. If Ethereum disables ECDSA accounts, governance must move to a new setup before that takes effect, in a proposal that both multisigs approve. An emergency fork without notice would freeze it. Ethereum's planned PQ migration (Hegotá) lets an EOA's key be switched off for good, so whoever breaks ECDSA after it could lock members out of their EOAs. That holds for every ECDSA account and is not a risk this setup adds. The fork also brings native PQ accounts, and a setup built on those replaces this one.
+- **Losing too many PQ keys freezes governance for good.** The same goes for the ECDSA keys. By default there is deliberately no fallback, because any ECDSA-only way around the PQ multisig weakens it. The optional [slow path](#slow-path) is such a fallback, for lost PQ keys only, and it makes safety after an ECDSA break depend on canceling forged proposals in time. A lost key is replaced by a proposal that both multisigs approve, which works only while enough keys remain.
 - **Breaking one scheme still allows nuisance.** The attacker can create spam proposals, use up nonces and, with ECDSA broken, drain the ETH members use for gas. Members can get around this by submitting privately and signing with a fresh nonce.
 - **The PQ verifier must keep accepting valid signatures.** A bug that rejects them, or a protocol change that makes verification too expensive, would freeze governance. Immutable accounts can't switch verifiers, so governance has to replace the members before that happens.
 - **The two multisigs are only kept aligned by procedure.** Nothing onchain forces the same people into both. Change both in one proposal and run the check.
@@ -234,8 +259,10 @@ Nine PQ approvals, as in a 9-of-17 multisig, cost about 5M gas. The cost of a PQ
 ## What has been tested
 
 - **On a local fork of Sepolia,** by `make test` and `make e2e`: deployment, approvals, execution, member changes, the check, the web page and the extension. The tests also confirm that neither multisig can act alone, and that the check notices broken requirements.
+- **The slow path,** by the same two commands: deployment, the delay, canceling, execution and the check. With it the setup is a timelock whose accelerator is the PQ multisig.
+- **Other accelerators for the timelock,** on the fork only: [a test](test/Timelock.t.sol) uses a single PQ account and EthLabs' bunker account, and adds a slow path to a running setup. The tools don't support those.
 - **The PQ signer** matches EthLabs' 35 test vectors, and the onchain verifier accepts its signatures.
-- **On Sepolia:** [a proposal approved by both multisigs and executed](docs/sepolia.md#first-proposal), and a PQ approval made from the Aragon app with a real browser wallet paying.
+- **On Sepolia:** [a proposal approved by both multisigs and executed](docs/sepolia.md#first-proposal), and a PQ approval made from the Aragon app with a real browser wallet paying. [A second deployment](docs/sepolia.md#deployment-with-a-slow-path) has a slow path: one slow proposal was executed after its delay, one was canceled by a member, and one took the fast path.
 
 Not tested yet:
 

@@ -5,7 +5,7 @@
 | Colour | Meaning |
 |---|---|
 | 🟩 Green | Can be set up today with contracts and tools that exist. For anything with a PQ account, that means the unaudited proof of concept in this repo |
-| 🟨 Yellow | The contracts exist. The signing tools or UI need work |
+| 🟨 Yellow | The contracts exist. The deployment and signing tools or the UI need work |
 | 🟥 Red | Needs new smart contracts |
 | ⬜ Grey | Not an outcome: continues elsewhere |
 
@@ -66,10 +66,10 @@ flowchart TD
     R3 -- "No, a key takes<br/>hours or more" --> BUNKER
     R3 -- "Possibly" --> IMM
 
+    classDef green fill:#c8e6c9,stroke:#2e7d32,color:#000
     classDef yellow fill:#fff3c4,stroke:#f9a825,color:#000
-    classDef red fill:#ffcdd2,stroke:#c62828,color:#000
-    class VETO yellow
-    class SVC,BUNKER,IMM red
+    class VETO,SVC,BUNKER yellow
+    class IMM green
 ```
 
 ## Part 3: prevent
@@ -148,9 +148,9 @@ flowchart TD
 | 🟨 | One multisig of 2-of-2 Safes | Safe while members keep their Safes at 2 of 2 | Safe | Losing either key of too many members | Tools for a PQ account to approve as a Safe owner. [Described here](pq-aragon.md#one-multisig-of-2-of-2-safes) |
 | 🟨 | PQ-only members | Safe | Compromised | Losing keys | Tools for a setup with one multisig. Not recommended |
 | 🟨 | Timelock with a PQ veto | Safe if every forged proposal is vetoed in time | Attacker can veto everything | A PQ break | Tools to veto with a PQ account. SPP already has veto stages. [Why we set it aside](pq-aragon.md#alternatives-considered) |
-| 🟥 | Timelock, members' accelerator on an immutable PQ account | Safe if vetoed in time | Harmless | Nothing: proposals wait out the delay | The timer contract, and tools. [Designed](pq-aragon.md#timelock-with-a-pq-accelerator), not built |
-| 🟥 | Timelock, members' accelerator on a bunker account | Same, while keys can't be broken within seconds | Harmless | Nothing | The timer contract, the bunker account, and tools |
-| 🟥 | Timelock, accelerator run by a service | Safe if vetoed in time, and if the service never accelerates a forgery | Harmless | Nothing | The timer contract, and the service |
+| 🟩 | Timelock, members' accelerator on an immutable PQ account | Safe if vetoed in time | Harmless | Nothing: proposals wait out the delay | Audit. With the members' PQ multisig as the accelerator it is the proof of concept [in this repo](../README.md#slow-path), deployed on Sepolia. A single account as the accelerator is [tested on a fork](pq-aragon.md#timelock-with-a-pq-accelerator) only |
+| 🟨 | Timelock, accelerator run by a service | Safe if vetoed in time, and if the service never accelerates a forgery | Harmless | Nothing | Deployment, check and signing tools for an accelerator that is one account, and the service |
+| 🟨 | Timelock, members' accelerator on a bunker account | Same, while keys can't be broken within seconds | Harmless | Nothing | The same tools, and a wallet that keeps track of the one-time keys. EthLabs' unaudited bunker account is tested as the accelerator |
 | 🟥 | One multisig of dual-key accounts | Safe | Safe | Losing keys, or a bug in the account | A new account, its audit, and tools |
 | 🟥 | Custom plugin | Safe | Safe | Losing keys, or a bug in the plugin | A new plugin, its audit, and tools |
 
@@ -166,7 +166,7 @@ Taken from the Ethereum Foundation's [post-quantum pages](https://pq.ethereum.or
 ## What the questions leave out
 
 - **A cheap ECDSA break also hits Ethereum itself.** This project assumes ordinary accounts can still send transactions during the transition. If you expect otherwise, no setup at this level helps.
-- **Hegotá may let an ECDSA break freeze the "prevent" setups.** The draft EIP-7851 lets an account switch off its ECDSA key for good. Whoever breaks a member's key could do that to the member's account and so lock them out. This is our reading of a draft and is untested.
-- **In part 2, who may veto** is set per setup: one member is fastest, a threshold is harder to forge. After an ECDSA break, a legitimate proposal has to be accelerated in the same block as its last approval, or the attacker can veto it.
+- **After Hegotá, an ECDSA break can lock members out of their ordinary accounts.** The draft EIP-7851 lets an account's ECDSA key be switched off for good, by whoever can sign for it. That holds for every ECDSA account, so none of these setups adds the risk. They are meant for the time before native PQ accounts are available and trusted, and those replace them.
+- **In part 2, who may veto** is set per setup. "Harmless" in the table assumes that the multisig's members hold the veto. A veto only stops the delayed proposal, so legitimate actions can always take the fast path.
 - **A service can also choose its account** by question 7.
 - **In part 3, every PQ account must be immutable**, so there is no question about it.

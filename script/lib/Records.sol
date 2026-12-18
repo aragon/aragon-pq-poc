@@ -30,10 +30,13 @@ struct Config {
     uint64 minAdvance;
     uint64 voteDuration;
     uint64 maxAdvance;
+    /// Zero, or `slowPath.delay` left out, for no slow path.
+    uint64 slowDelay;
     string daoMetadata;
     string conventionalMetadata;
     string pqMetadata;
     string sppMetadata;
+    string slowSppMetadata;
 }
 
 struct Member {
@@ -63,6 +66,10 @@ struct Record {
     uint64 minAdvance;
     uint64 voteDuration;
     uint64 maxAdvance;
+    /// The slow path, which needs no PQ approval. All zero if the setup has none.
+    address slowSpp;
+    address slowSppCondition;
+    uint64 slowDelay;
     Member[] members;
 }
 
@@ -100,6 +107,11 @@ library Records {
         c.conventionalMetadata = vm.parseJsonString(json, ".metadata.conventional");
         c.pqMetadata = vm.parseJsonString(json, ".metadata.pq");
         c.sppMetadata = vm.parseJsonString(json, ".metadata.spp");
+        if (vm.keyExistsJson(json, ".slowPath")) {
+            c.slowDelay = _u64(json, ".slowPath.delay");
+            require(c.slowDelay != 0, ".slowPath.delay is zero");
+            c.slowSppMetadata = vm.parseJsonString(json, ".slowPath.metadata");
+        }
         c.members = new ConfigMember[](_memberCount(json));
         for (uint256 i = 0; i < c.members.length; ++i) {
             string memory at = _memberPath(i);
@@ -135,6 +147,9 @@ library Records {
         r.minAdvance = c.minAdvance;
         r.voteDuration = c.voteDuration;
         r.maxAdvance = c.maxAdvance;
+        r.slowSpp = d.slowSpp();
+        r.slowSppCondition = d.slowSppCondition();
+        r.slowDelay = c.slowDelay;
         r.members = new Member[](c.members.length);
         for (uint256 i = 0; i < c.members.length; ++i) {
             ConfigMember memory m = c.members[i];
@@ -165,6 +180,11 @@ library Records {
         vm.serializeUint(o, "minAdvance", r.minAdvance);
         vm.serializeUint(o, "voteDuration", r.voteDuration);
         vm.serializeUint(o, "maxAdvance", r.maxAdvance);
+        if (r.slowSpp != address(0)) {
+            vm.serializeAddress(o, "slowSpp", r.slowSpp);
+            vm.serializeAddress(o, "slowSppCondition", r.slowSppCondition);
+            vm.serializeUint(o, "slowDelay", r.slowDelay);
+        }
         string[] memory members = new string[](r.members.length);
         for (uint256 i = 0; i < r.members.length; ++i) {
             string memory m = string.concat("member", vm.toString(i));
@@ -194,6 +214,11 @@ library Records {
         r.minAdvance = _u64(json, ".minAdvance");
         r.voteDuration = _u64(json, ".voteDuration");
         r.maxAdvance = _u64(json, ".maxAdvance");
+        if (vm.keyExistsJson(json, ".slowSpp")) {
+            r.slowSpp = vm.parseJsonAddress(json, ".slowSpp");
+            r.slowSppCondition = vm.parseJsonAddress(json, ".slowSppCondition");
+            r.slowDelay = _u64(json, ".slowDelay");
+        }
         r.members = new Member[](_memberCount(json));
         for (uint256 i = 0; i < r.members.length; ++i) {
             string memory at = _memberPath(i);

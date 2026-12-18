@@ -14,6 +14,11 @@ import "./interfaces/IAragon.sol";
 ///  - EXECUTE_PERMISSION on the new DAO is held by this contract for the length of the constructor
 ///    and by nobody afterwards. The deployer's EOA never holds anything.
 ///
+/// A slow path is optional and off unless `slowDelay` is set. It is a second SPP that needs only the
+/// conventional multisig, then makes the proposal wait out a delay in which any conventional member can
+/// cancel it. With it, ECDSA approvals alone can execute, after the delay. Without it, nothing can
+/// execute without the PQ multisig.
+///
 /// The contract has no functions besides getters. It stays onchain as the record of what was created.
 contract GovernanceDeployment {
     struct Aragon {
@@ -36,8 +41,11 @@ contract GovernanceDeployment {
         uint64 minAdvance;
         uint64 voteDuration;
         uint64 maxAdvance;
+        /// Zero for no slow path. Otherwise how long a slow proposal waits after its approval, in seconds.
+        uint64 slowDelay;
         bytes daoMetadata;
         bytes sppMetadata;
+        bytes slowSppMetadata;
     }
 
     struct Prepared {
@@ -60,6 +68,9 @@ contract GovernanceDeployment {
     address public immutable conventionalCondition;
     address public immutable pqCondition;
     address public immutable sppCondition;
+    /// @notice The slow path's SPP and its rule condition. Zero if there is no slow path.
+    address public immutable slowSpp;
+    address public immutable slowSppCondition;
 
     /// @dev One member's lost key must not be able to freeze the DAO.
     error ThresholdNotBelowMemberCount(uint256 minApprovals, uint256 members);
@@ -70,10 +81,18 @@ contract GovernanceDeployment {
 
         IDAO dao_ = _createDao(aragon.daoFactory, params.daoMetadata);
 
-        Prepared[3] memory plugins;
+        bool hasSlowPath = params.slowDelay != 0;
+        Prepared[] memory plugins = new Prepared[](hasSlowPath ? 4 : 3);
         plugins[0] = _prepareMultisig(aragon, dao_, params.conventional);
         plugins[1] = _prepareMultisig(aragon, dao_, params.pq);
-        plugins[2] = _prepareSpp(aragon, dao_, params, plugins[0], plugins[1]);
+        address[2] memory conditions = [plugins[0].data.helpers[0], plugins[1].data.helpers[0]];
+        plugins[2] = _prepareSpp(
+            aragon, dao_, params.sppMetadata, _stages(params, plugins[0].plugin, plugins[1].plugin), conditions
+        );
+        if (hasSlowPath) {
+            plugins[3] =
+                _prepareSpp(aragon, dao_, params.slowSppMetadata, _slowStages(params, plugins[0].plugin), conditions);
+        }
 
         dao_.execute(bytes32(0), _setupActions(aragon.psp, dao_, plugins), 0);
 
@@ -84,6 +103,10 @@ contract GovernanceDeployment {
         conventionalCondition = plugins[0].data.helpers[0];
         pqCondition = plugins[1].data.helpers[0];
         sppCondition = plugins[2].data.helpers[0];
+        if (hasSlowPath) {
+            slowSpp = plugins[3].plugin;
+            slowSppCondition = plugins[3].data.helpers[0];
+        }
     }
 
     function _requireSane(Params memory params) private pure {
@@ -137,35 +160,73 @@ contract GovernanceDeployment {
     function _prepareSpp(
         Aragon memory aragon,
         IDAO dao_,
-        Params memory params,
-        Prepared memory conventional,
-        Prepared memory pq
+        bytes memory metadata,
+        IStagedProposalProcessor.Stage[] memory stages,
+        address[2] memory conditions
     ) private returns (Prepared memory) {
-        IStagedProposalProcessor.Stage[] memory stages = new IStagedProposalProcessor.Stage[](1);
-        stages[0] = IStagedProposalProcessor.Stage({
-            bodies: new IStagedProposalProcessor.Body[](2),
-            maxAdvance: params.maxAdvance,
-            minAdvance: params.minAdvance,
-            voteDuration: params.voteDuration,
-            approvalThreshold: 2,
-            vetoThreshold: 0,
-            cancelable: false,
-            editable: false
-        });
-        stages[0].bodies[0] = _body(conventional.plugin);
-        stages[0].bodies[1] = _body(pq.plugin);
-
         return _prepare(
             aragon,
             dao_,
             aragon.spp,
             abi.encode(
-                params.sppMetadata,
+                metadata,
                 stages,
-                creationRules(conventional.data.helpers[0], pq.data.helpers[0]),
+                creationRules(conditions[0], conditions[1]),
                 TargetConfig({target: address(dao_), operation: Operation.Call})
             )
         );
+    }
+
+    /// One stage that both multisigs must approve.
+    function _stages(Params memory params, address conventional, address pq)
+        private
+        pure
+        returns (IStagedProposalProcessor.Stage[] memory stages)
+    {
+        stages = new IStagedProposalProcessor.Stage[](1);
+        stages[0] = _approvalStage(params, 2);
+        stages[0].bodies[0] = _body(conventional);
+        stages[0].bodies[1] = _body(pq);
+    }
+
+    /// The conventional multisig approves, then the proposal waits. The second stage has no bodies, so
+    /// nothing is left to approve: it passes when the delay is over, unless the proposal is canceled.
+    /// The delay starts when someone advances the approved proposal, not at the last approval.
+    function _slowStages(Params memory params, address conventional)
+        private
+        pure
+        returns (IStagedProposalProcessor.Stage[] memory stages)
+    {
+        stages = new IStagedProposalProcessor.Stage[](2);
+        stages[0] = _approvalStage(params, 1);
+        stages[0].bodies[0] = _body(conventional);
+        stages[1] = IStagedProposalProcessor.Stage({
+            bodies: new IStagedProposalProcessor.Body[](0),
+            maxAdvance: params.slowDelay + params.maxAdvance,
+            minAdvance: params.slowDelay,
+            voteDuration: 0,
+            approvalThreshold: 0,
+            vetoThreshold: 0,
+            cancelable: true,
+            editable: false
+        });
+    }
+
+    function _approvalStage(Params memory params, uint16 bodies)
+        private
+        pure
+        returns (IStagedProposalProcessor.Stage memory)
+    {
+        return IStagedProposalProcessor.Stage({
+            bodies: new IStagedProposalProcessor.Body[](bodies),
+            maxAdvance: params.maxAdvance,
+            minAdvance: params.minAdvance,
+            voteDuration: params.voteDuration,
+            approvalThreshold: bodies,
+            vetoThreshold: 0,
+            cancelable: false,
+            editable: false
+        });
     }
 
     function _body(address multisig) private pure returns (IStagedProposalProcessor.Body memory) {
@@ -196,14 +257,15 @@ contract GovernanceDeployment {
     }
 
     /// The calls the DAO makes to install the plugins and then close every path around SPP.
-    function _setupActions(IPluginSetupProcessor psp, IDAO dao_, Prepared[3] memory plugins)
+    function _setupActions(IPluginSetupProcessor psp, IDAO dao_, Prepared[] memory plugins)
         private
         view
         returns (Action[] memory actions)
     {
-        actions = new Action[](6);
+        uint256 n = plugins.length;
+        actions = new Action[](n + 3);
         actions[0] = _call(address(dao_), abi.encodeCall(IDAO.grant, (address(dao_), address(psp), Permissions.ROOT)));
-        for (uint256 i = 0; i < 3; ++i) {
+        for (uint256 i = 0; i < n; ++i) {
             actions[1 + i] = _call(
                 address(psp),
                 abi.encodeCall(
@@ -220,22 +282,21 @@ contract GovernanceDeployment {
                 )
             );
         }
-        actions[4] = _call(address(dao_), abi.encodeCall(IDAO.revoke, (address(dao_), address(psp), Permissions.ROOT)));
-        actions[5] = _call(
-            address(dao_),
-            abi.encodeCall(
-                IDAO.applyMultiTargetPermissions,
-                (_hardening(address(dao_), plugins[0].plugin, plugins[1].plugin, plugins[2].plugin))
-            )
+        actions[n + 1] =
+            _call(address(dao_), abi.encodeCall(IDAO.revoke, (address(dao_), address(psp), Permissions.ROOT)));
+        actions[n + 2] = _call(
+            address(dao_), abi.encodeCall(IDAO.applyMultiTargetPermissions, (_hardening(address(dao_), plugins)))
         );
     }
 
-    function _hardening(address dao_, address conventional, address pq, address spp_)
+    function _hardening(address dao_, Prepared[] memory plugins)
         private
         view
         returns (MultiTargetPermission[] memory p)
     {
-        p = new MultiTargetPermission[](7);
+        (address conventional, address pq, address spp_) = (plugins[0].plugin, plugins[1].plugin, plugins[2].plugin);
+        bool hasSlowPath = plugins.length == 4;
+        p = new MultiTargetPermission[](hasSlowPath ? 9 : 7);
         // The standard multisig setup lets the multisig execute on the DAO, bypassing SPP.
         p[0] = _permission(PermissionOp.Revoke, dao_, conventional, Permissions.EXECUTE);
         p[1] = _permission(PermissionOp.Revoke, dao_, pq, Permissions.EXECUTE);
@@ -244,8 +305,22 @@ contract GovernanceDeployment {
         p[3] = _permission(PermissionOp.Revoke, pq, ANY_ADDR, Permissions.CREATE_PROPOSAL);
         p[4] = _permission(PermissionOp.Grant, conventional, spp_, Permissions.CREATE_PROPOSAL);
         p[5] = _permission(PermissionOp.Grant, pq, spp_, Permissions.CREATE_PROPOSAL);
+        if (hasSlowPath) {
+            address slow = plugins[3].plugin;
+            // The slow path asks the conventional multisig only.
+            p[6] = _permission(PermissionOp.Grant, conventional, slow, Permissions.CREATE_PROPOSAL);
+            // Whoever is a conventional member at the time can cancel a waiting proposal. The multisig's
+            // own condition decides that, so member changes need no extra step.
+            p[7] = MultiTargetPermission({
+                operation: PermissionOp.GrantWithCondition,
+                where: slow,
+                who: ANY_ADDR,
+                condition: plugins[0].data.helpers[0],
+                permissionId: Permissions.CANCEL
+            });
+        }
         // Last: this contract's own access.
-        p[6] = _permission(PermissionOp.Revoke, dao_, address(this), Permissions.EXECUTE);
+        p[p.length - 1] = _permission(PermissionOp.Revoke, dao_, address(this), Permissions.EXECUTE);
     }
 
     function _permission(PermissionOp op, address where, address who, bytes32 id)

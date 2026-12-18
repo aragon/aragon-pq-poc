@@ -1,6 +1,6 @@
 # Working on this repo
 
-A proof of concept of multisig governance where every action needs approval from both an ECDSA multisig and a post-quantum (PQ) one. Read [README.md](README.md) first: it covers the design, the security requirements (R1 to R8), the commands and the layout. [docs/pq-aragon.md](docs/pq-aragon.md) explains why this design was chosen. This file holds what you need to change the code safely.
+A proof of concept of multisig governance where every action needs approval from both an ECDSA multisig and a post-quantum (PQ) one. Read [README.md](README.md) first: it covers the design, the security requirements (R1 to R9), the commands and the layout. [docs/pq-aragon.md](docs/pq-aragon.md) explains why this design was chosen. This file holds what you need to change the code safely.
 
 ## Commands
 
@@ -19,7 +19,7 @@ Run `make test` after any change. Also run `make e2e` after changing the CLI, we
 ## Rules that keep the setup secure
 
 - **PQ accounts stay immutable.** Don't add upgrades, key rotation or a recovery key. Whoever breaks leanSPHINCS could use them to lock members out and freeze governance. Keep `src/pq-account` as close to upstream as possible; see [its README](src/pq-account/README.md).
-- **No ECDSA-only way around the PQ multisig**, including for recovery. Conventional members must be plain EOAs: no Safes, no EIP-7702 delegation, and an address that has sent a transaction, since an unused one could still become a smart wallet.
+- **No ECDSA-only way around the PQ multisig**, including for recovery. The one exception is the slow path, which exists only when the config asks for it and the record declares it. Never turn it on by default, shorten its delay or let anyone but conventional members cancel. Conventional members must be plain EOAs: no Safes, no EIP-7702 delegation, and an address that has sent a transaction, since an unused one could still become a smart wallet.
 - **The PQ seed comes from the recovery phrase**, never from an Ethereum private key or signature, which an ECDSA break gives away.
 - **Don't change the derivation path**, `m/83696968'/128169'/32'/<index>'`. Members would lose their accounts. Don't move it under `m/44'/60'` either: the last steps there aren't hardened, so one private key and the xpub give the sibling keys. A test pins the result.
 - **A PQ signature authorizes an approval and nothing more.** Keep `tryExecution = false`.
@@ -42,6 +42,8 @@ Commit, push or deploy to a public network only when asked to.
 3. Let only SPP create proposals in the multisigs. Aragon's standard setup lets any listed member do so.
 4. Revoke the deployment contract's own `EXECUTE_PERMISSION`, last.
 
+With `slowDelay` set, it also prepares and applies a second SPP, the slow path, and in step 3 lets it create proposals in the conventional multisig only. Its first stage is the conventional multisig's approval. Its second has no bodies, `minAdvance` equal to the delay and `cancelable` set. `CANCEL_PERMISSION` on it goes to anyone, under the conventional multisig's `ListedCheckCondition`, so the right to cancel follows that multisig's member list without extra steps. The setup's standard grants let anyone advance and execute.
+
 Install data, ABI-encoded:
 
 - **Multisig:** `(address[] members, (bool onlyListed, uint16 minApprovals), (address target, uint8 operation), bytes metadata)`. The target is `(GlobalExecutor, DelegateCall = 1)`, so a multisig's report reaches SPP with the multisig as `msg.sender`.
@@ -59,6 +61,8 @@ bodyId = keccak256(abi.encode(chainid, blockNumber, body,
 ```
 
 `bodyActions` is the single call `spp.reportProposalResult(sppId, stageId, Approval, tryAdvance)`, and `blockNumber` is the creation block. The IDs don't cover `allowFailureMap` or the target config, so read and show those separately.
+
+A slow proposal's IDs use the slow SPP's address, so a proposal can't be mistaken for one on the other path. `pathOf()` finds which SPP holds an ID, and `loadSlowProposal()` verifies it like `loadProposal()` does, including that its delay is the recorded one.
 
 SPP reads each multisig's `hasSucceeded`, so the multisigs' own proposals never need to be executed. A multisig rejects proposals in the block of its last settings change: advance a block after deploying in tests.
 
@@ -92,7 +96,7 @@ No bundler or paymaster is needed: both gas prices are zero and any EOA calls `E
 
 - No framework and no backend. A content security policy blocks foreign scripts, and signing runs in a Web Worker.
 - The connected wallet only sends transactions. All reading goes through the RPC in the page's settings, so wallets don't need to support log queries.
-- The page can't create proposals. That stays in the CLI.
+- The page can't create proposals. That stays in the CLI, and so does everything about the slow path.
 - The extension offers the PQ account to app.aragon.org as an EIP-6963 wallet. The app sends `approve(id, false)`, which only selects the proposal: our page loads it, checks it and builds the approval itself. The transaction hash goes back once the approval is confirmed, because the transaction can succeed while the approval inside it fails.
 - We avoid WalletConnect because its relay needs a Reown project ID and its SDK's licence requires Reown's gateway. It would only be needed for other devices or browsers without extensions.
 
@@ -100,6 +104,8 @@ No bundler or paymaster is needed: both gas prices are zero and any EOA calls `E
 
 - **Don't take gas figures from Forge.** It leaves out Amsterdam's state gas and reports far too little. Read receipts from anvil, as `make e2e` does.
 - **Don't use anvil's default accounts on a fork.** They have EIP-7702 code on Sepolia, so they can't submit UserOperations.
+- **`test/SlowPath.t.sol` tests a deployment with a slow path**, and `test/e2e.sh` runs one through the CLI. On anvil, pass the delay with `evm_increaseTime` and mine a block.
+- **`test/Timelock.t.sol` tests other ways to build the timelock:** a slow path added to a running setup, a PQ veto, and a single PQ account or EthLabs' bunker account as the accelerator. Its record doesn't declare the slow path, so the check rejects it on purpose. Don't carry anything from it into the deployment.
 - **The Python signer under `lib/` is for tests only.** It takes the seed on the command line. Our signer is tested against it and its 35 vectors.
 - The default RPC is `https://ethereum-sepolia-rpc.publicnode.com`. Its nodes can be a block or two apart, so scripts that read right after a write must wait or retry.
 - The container's home folder is lost on rebuild, including `~/.foundry/keystores`.

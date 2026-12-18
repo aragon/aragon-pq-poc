@@ -1,0 +1,41 @@
+{
+  "chainId": 11155111,
+  "conventionalCondition": "0x6C55e949EED4800469f211ed4f1C3EF95De17152",
+  "conventionalMinApprovals": 2,
+  "conventionalMultisig": "0xF6B9cf4EC526EfeA0B578AF069a547f130be92BD",
+  "dao": "0x52Aad5C87Fcc4575164b9B87eBC2104f7515d9c2",
+  "deployBlock": 12364397,
+  "deployment": "0x4011CdE67fC263C2B0aC8Bfed4684Fc73F87A345",
+  "maxAdvance": 2592000,
+  "members": [
+    {
+      "eoa": "0x1e40b5A3D42008A41868e3ef29a5126A60c308b0",
+      "name": "alice",
+      "pqAccount": "0xF7FB3eD976787Fcf8d9044d18A91164E6657005e",
+      "pqPublicKey": "0x877cabbbb2243a8e8b128a43667b84ca5d38dd6c70f436d456a175176a450647"
+    },
+    {
+      "eoa": "0xB8E45115391286242F54B984A8d83E8E8332DF88",
+      "name": "bob",
+      "pqAccount": "0xdfe99F0A19CBEbC184Eb068095003C6cc7C8c5FE",
+      "pqPublicKey": "0xee686d4b789c79b080f34c37b2d48aca41e27e9d7c404dfb8dbcaaa4a5ea029b"
+    },
+    {
+      "eoa": "0x47cF547a07e31a2e674772db6f6C0F0BD54D78F7",
+      "name": "carol",
+      "pqAccount": "0x4457cf9eeb97d08F4173396692558c52Caf3dc69",
+      "pqPublicKey": "0x4d386eb67ff1231861185f88a8720ff430f7f3a2d5f5dfc0c664896b7bc989d9"
+    }
+  ],
+  "minAdvance": 0,
+  "pqAccountFactory": "0xB917867150554582071EFeb9e82665463F6E354C",
+  "pqCondition": "0x23Ac6FcbAd17c34667FC12617B669147cd8E915B",
+  "pqMinApprovals": 2,
+  "pqMultisig": "0xE3Ee78945eB96fA4acd9Cc2BB70D2ae07fC9572b",
+  "slowDelay": 600,
+  "slowSpp": "0x52b69Bc1DF6f3Db214216bA0Bf0dd4EB8ee5703f",
+  "slowSppCondition": "0xea49c455E5Db2D866f7dA75D16521150CAdD2803",
+  "spp": "0x7A0a01B31B1fd644477b23a3D1f65B0E603198d1",
+  "sppCondition": "0x9E9C8D583505b664FeaF719D9B6681afE316fd7c",
+  "voteDuration": 604800
+}

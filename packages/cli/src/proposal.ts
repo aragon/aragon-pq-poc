@@ -7,7 +7,16 @@ import {
   daoAbi,
   type DeploymentRecord,
   formatAccount,
+  formatDelay,
   formatId,
+  isSlowOpen,
+  listSlowProposals,
+  loadSlowProposal,
+  pathOf,
+  requireSlowPath,
+  SLOW_STATE_TEXT,
+  type SlowProposal,
+  slowPath,
   notAPlainEoa,
   isOpen,
   listProposals,
@@ -35,7 +44,7 @@ import {
   stringToHex,
   toHex,
 } from 'viem'
-import { formatProposal, formatReview } from './print.ts'
+import { formatProposal, formatReview, formatSlowProposal } from './print.ts'
 import { readKeyFile, sendFromPQAccount, sendTransaction, type Transaction, type Wallet } from './send.ts'
 import type { Terminal } from './terminal.ts'
 
@@ -62,15 +71,33 @@ export function parseId(text: string): bigint {
 
 export async function list({ terminal, client, record }: Context) {
   const proposals = await listProposals(client, record)
-  if (proposals.length === 0) terminal.print('No proposals yet.')
+  const slow = slowPath(record) ? await listSlowProposals(client, record) : []
+  if (proposals.length + slow.length === 0) terminal.print('No proposals yet.')
   for (const p of proposals) {
     terminal.print(`${formatId(p.id)}\n  ${STATE_TEXT[p.state]}; block ${p.block}; by ${formatAccount(record, p.creator)}`)
   }
+  for (const p of slow) {
+    const by = formatAccount(record, p.creator)
+    terminal.print(`${formatId(p.id)}\n  slow path: ${SLOW_STATE_TEXT[p.state]}; block ${p.block}; by ${by}`)
+  }
 }
 
-export async function show({ terminal, client, record }: Context, id: bigint): Promise<Proposal> {
+/** Shows a proposal of either path. */
+export async function show(context: Context, id: bigint): Promise<Proposal | SlowProposal> {
+  const { client, record } = context
+  await requireChain(client, record)
+  return (await pathOf(client, record, id)) === 'slow' ? showSlow(context, id) : showFast(context, id)
+}
+
+async function showFast({ terminal, client, record }: Context, id: bigint): Promise<Proposal> {
   const proposal = await loadProposal(client, record, id)
   terminal.print(formatProposal(record, proposal))
+  return proposal
+}
+
+async function showSlow({ terminal, client, record }: Context, id: bigint): Promise<SlowProposal> {
+  const proposal = await loadSlowProposal(client, record, id)
+  terminal.print(formatSlowProposal(record, proposal))
   return proposal
 }
 
@@ -79,21 +106,28 @@ export async function show({ terminal, client, record }: Context, id: bigint): P
 export interface NewProposal {
   actions: Action[]
   metadata: Hex
+  /** Create it on the slow path, which needs no PQ approval. */
+  slow?: boolean
 }
 
-export async function create(context: Context, sender: Sender, { actions, metadata }: NewProposal): Promise<bigint> {
+export async function create(context: Context, sender: Sender, { actions, metadata, slow }: NewProposal): Promise<bigint> {
   const { terminal: t, client, record } = context
   await requireChain(client, record)
+  const spp = slow ? requireSlowPath(record).spp : record.spp
   const review = reviewActions(record, actions, metadata)
-  review.warnings.push(...(await liveWarnings(client, record, { actions, allowFailureMap: 0n })))
+  review.warnings.push(...(await liveWarnings(client, record, { actions, allowFailureMap: 0n }, spp)))
   t.print(formatReview(metadata, review))
+  if (slow) {
+    const delay = formatDelay(requireSlowPath(record).delay)
+    t.print(`\nOn the slow path: it needs the conventional multisig only, and then waits ${delay} before it can be executed.`)
+  }
   await confirm(t, '\nCreate this proposal?')
 
   // No failure map: either every action works or none happens.
   const data = encodeFunctionData({ abi: sppAbi, functionName: 'createProposal', args: [metadata, actions, 0n, 0n, []] })
-  const receipt = await send(context, sender, { to: record.spp, data })
+  const receipt = await send(context, sender, { to: spp, data })
   const created = parseEventLogs({ abi: sppAbi, eventName: 'ProposalCreated', logs: receipt.logs }).find((e) =>
-    isAddressEqual(e.address, record.spp),
+    isAddressEqual(e.address, spp),
   )
   if (!created) throw new Error("the transaction succeeded but didn't create a proposal")
   t.print(`\nCreated proposal ${formatId(created.args.proposalId)}`)
@@ -176,7 +210,9 @@ export async function approve(context: Context, sender: Sender, id: bigint) {
   const member = keystore && record.members.find((m) => m.pqPublicKey === keystore.publicKey)
   if (keystore && !member) throw new Error('this PQ key belongs to no member in the record')
 
-  const proposal = await show(context, id)
+  await requireChain(client, record)
+  if ((await pathOf(client, record, id)) === 'slow') return approveSlow(context, sender, id)
+  const proposal = await showFast(context, id)
   if (!isOpen(proposal)) throw new Error(`this proposal is ${STATE_TEXT[proposal.state]}`)
   const { body, id: bodyId, approvedBy, closes } = keystore ? proposal.pq : proposal.conventional
   if (member && approvedBy.includes(member)) throw new Error(`${member.name} has already approved this with their PQ key`)
@@ -194,14 +230,73 @@ export async function approve(context: Context, sender: Sender, id: bigint) {
   t.print(`Approved.${state === 3 ? ' Both multisigs have approved, so anyone can execute it now.' : ''}`)
 }
 
+async function approveSlow(context: Context, sender: Sender, id: bigint) {
+  const { terminal: t, client, record } = context
+  if (sender.pqKey) throw new Error('this proposal is on the slow path, which takes no PQ approvals. Leave out --pq-key')
+  const proposal = await showSlow(context, id)
+  if (proposal.state !== 'active') throw new Error(`this proposal is ${SLOW_STATE_TEXT[proposal.state]}`)
+  const { timestamp } = await client.getBlock()
+  if (timestamp > BigInt(proposal.conventional.closes)) throw new Error('the time to approve this proposal is over')
+
+  t.print('\nThe IDs were recomputed: your approval covers exactly these actions.')
+  await confirm(t, 'Approve with your Ethereum wallet? No PQ approval will be needed.')
+  const data = encodeFunctionData({ abi: multisigAbi, functionName: 'approve', args: [proposal.conventional.id, false] })
+  await send(context, sender, { to: proposal.conventional.body, data })
+
+  const { spp } = requireSlowPath(record)
+  const state = await client.readContract({ address: spp, abi: sppAbi, functionName: 'state', args: [id] })
+  t.print(`Approved.${state === 3 ? ' The multisig has approved. Start the delay with `pq proposal advance`.' : ''}`)
+}
+
+/** Starts the delay of an approved slow proposal. Anyone can. */
+export async function advance(context: Context, wallet: Wallet, id: bigint) {
+  const { terminal: t, client, record } = context
+  const { spp } = requireSlowPath(record)
+  const proposal = await showSlow(context, id)
+  if (proposal.state !== 'approved') throw new Error(`can't advance: this proposal is ${SLOW_STATE_TEXT[proposal.state]}`)
+  const data = encodeFunctionData({ abi: sppAbi, functionName: 'advanceProposal', args: [id] })
+  t.print('')
+  const receipt = await sendTransaction(t, client, wallet, { to: spp, data })
+  const advanced = parseEventLogs({ abi: sppAbi, eventName: 'ProposalAdvanced', logs: receipt.logs }).find(
+    (e) => isAddressEqual(e.address, spp) && e.args.proposalId === id,
+  )
+  if (!advanced) throw new Error("the transaction succeeded but didn't advance the proposal")
+  t.print(`The delay has started. It can be executed in ${formatDelay(proposal.delay)}, unless a conventional member cancels it.`)
+}
+
+/** Stops a slow proposal during or after its delay. The wallet must be a conventional member's. */
+export async function cancel(context: Context, wallet: Wallet, id: bigint) {
+  const { terminal: t, client, record } = context
+  const { spp } = requireSlowPath(record)
+  if ((await pathOf(client, record, id)) !== 'slow') throw new Error('only proposals on the slow path can be canceled')
+  const proposal = await showSlow(context, id)
+  if (proposal.state === 'active' || proposal.state === 'approved') {
+    throw new Error("this proposal can't be canceled yet: its delay hasn't started. Without approvals or an advance it expires")
+  }
+  if (!isSlowOpen(proposal)) throw new Error(`this proposal is ${SLOW_STATE_TEXT[proposal.state]}`)
+  await confirm(t, '\nCancel this proposal for good?')
+  const data = encodeFunctionData({ abi: sppAbi, functionName: 'cancel', args: [id] })
+  const receipt = await sendTransaction(t, client, wallet, { to: spp, data })
+  const canceled = parseEventLogs({ abi: sppAbi, eventName: 'ProposalCanceled', logs: receipt.logs }).find(
+    (e) => isAddressEqual(e.address, spp) && e.args.proposalId === id,
+  )
+  if (!canceled) throw new Error("the transaction succeeded but didn't cancel the proposal")
+  t.print('Canceled.')
+}
+
 /** Anyone can execute an approved proposal, so there is nothing to confirm. */
 export async function execute(context: Context, wallet: Wallet, id: bigint) {
   const { terminal: t, client, record } = context
   const proposal = await show(context, id)
-  if (proposal.state !== 'ready') throw new Error(`can't execute: this proposal is ${STATE_TEXT[proposal.state]}`)
+  const slow = 'delay' in proposal
+  if (proposal.state !== 'ready') {
+    const state = slow ? SLOW_STATE_TEXT[proposal.state] : STATE_TEXT[proposal.state]
+    throw new Error(`can't execute: this proposal is ${state}`)
+  }
+  const spp = slow ? requireSlowPath(record).spp : record.spp
   const data = encodeFunctionData({ abi: sppAbi, functionName: 'execute', args: [id] })
   t.print('')
-  const receipt = await sendTransaction(t, client, wallet, { to: record.spp, data })
+  const receipt = await sendTransaction(t, client, wallet, { to: spp, data })
 
   const executed = parseEventLogs({ abi: daoAbi, eventName: 'Executed', logs: receipt.logs }).find(
     (e) => isAddressEqual(e.address, record.dao) && e.args.callId === toHex(id, { size: 32 }),

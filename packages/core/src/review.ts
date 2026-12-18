@@ -58,6 +58,7 @@ export function reviewActions(record: DeploymentRecord, actions: readonly Action
       [record.dao, 'the DAO'],
       [record.spp, 'SPP'],
       [record.sppCondition, "SPP's rules for creating proposals"],
+      ...slowPathAddresses(record),
       [record.conventionalMultisig, 'the conventional multisig'],
       [record.pqMultisig, 'the PQ multisig'],
       ...record.members.flatMap((m): [Address, string][] => [[m.eoa, m.name], [m.pqAccount, `${m.name}'s PQ account`]]),
@@ -89,7 +90,8 @@ export function reviewActions(record: DeploymentRecord, actions: readonly Action
       }
     }
 
-    if (key || [record.dao, record.spp, record.sppCondition].some((a) => isAddressEqual(a, action.to))) {
+    const setup = [record.dao, record.spp, record.sppCondition, ...slowPathAddresses(record).map(([a]) => a)]
+    if (key || setup.some((a) => isAddressEqual(a, action.to))) {
       const decoded = decode([...daoAbi, ...sppAbi, ...multisigAbi], action.data)
       if (!decoded && action.data === '0x' && !key) return { title: withValue(`Call ${name(action.to)}`), details: [] }
       warnings.push(
@@ -109,6 +111,14 @@ export function reviewActions(record: DeploymentRecord, actions: readonly Action
 
   if (changesMembers) warnings.push(...judgeBodies(record, bodies))
   return { actions: reviewed, warnings }
+}
+
+function slowPathAddresses(record: DeploymentRecord): [Address, string][] {
+  if (!record.slowSpp || !record.slowSppCondition) return []
+  return [
+    [record.slowSpp, 'the slow SPP, which needs no PQ approval'],
+    [record.slowSppCondition, "the slow SPP's rules for creating proposals"],
+  ]
 }
 
 function currentBody(record: DeploymentRecord, key: 'eoa' | 'pqAccount', label: string, minApprovals: number): Body {

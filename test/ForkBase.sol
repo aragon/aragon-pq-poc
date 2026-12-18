@@ -66,7 +66,7 @@ abstract contract ForkBase is Test {
         _nextBlock();
     }
 
-    function _config() internal returns (Config memory c) {
+    function _config() internal virtual returns (Config memory c) {
         c.conventionalMinApprovals = 2;
         c.pqMinApprovals = 2;
         c.minAdvance = 0;
@@ -107,6 +107,9 @@ abstract contract ForkBase is Test {
         record.minAdvance = r.minAdvance;
         record.voteDuration = r.voteDuration;
         record.maxAdvance = r.maxAdvance;
+        record.slowSpp = r.slowSpp;
+        record.slowSppCondition = r.slowSppCondition;
+        record.slowDelay = r.slowDelay;
         for (uint256 i = 0; i < r.members.length; ++i) {
             record.members.push(r.members[i]);
         }

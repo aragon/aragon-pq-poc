@@ -287,4 +287,5 @@ library Permissions {
     bytes32 internal constant UPDATE_STAGES = keccak256("UPDATE_STAGES_PERMISSION");
     bytes32 internal constant ADVANCE = keccak256("ADVANCE_PERMISSION");
     bytes32 internal constant UPDATE_RULES = keccak256("UPDATE_RULES_PERMISSION");
+    bytes32 internal constant CANCEL = keccak256("CANCEL_PERMISSION");
 }

@@ -42,6 +42,7 @@ contract Checker {
         _checkPermissions(n, r, daoLogs);
         _checkProvenance(n, r);
         _checkSpp(r);
+        if (r.slowSpp != address(0)) _checkSlowSpp(r);
         _checkMultisig(n, r, r.conventionalMultisig, r.conventionalMinApprovals, "conventional multisig");
         _checkMultisig(n, r, r.pqMultisig, r.pqMinApprovals, "PQ multisig");
         _checkMembers(n, r);
@@ -87,6 +88,7 @@ contract Checker {
         _expect(!_canExecute(r, r.conventionalMultisig), "[R1] the conventional multisig can execute on the DAO");
         _expect(!_canExecute(r, r.pqMultisig), "[R1] the PQ multisig can execute on the DAO");
         _expect(_canExecute(r, r.spp), "[R2] SPP can't execute on the DAO");
+        if (r.slowSpp != address(0)) _expect(_canExecute(r, r.slowSpp), "[R9] the slow SPP can't execute on the DAO");
     }
 
     function _replay(LogEntry[] memory daoLogs) private {
@@ -114,7 +116,8 @@ contract Checker {
 
     function _expectedGrants(Record memory r) private pure returns (Grant[] memory g) {
         address dao = r.dao;
-        g = new Grant[](24);
+        bool hasSlowPath = r.slowSpp != address(0);
+        g = new Grant[](hasSlowPath ? 35 : 24);
         g[0] = Grant(dao, dao, Permissions.ROOT, ALLOW_FLAG);
         g[1] = Grant(dao, dao, Permissions.UPGRADE_DAO, ALLOW_FLAG);
         g[2] = Grant(dao, dao, Permissions.SET_TRUSTED_FORWARDER, ALLOW_FLAG);
@@ -140,11 +143,29 @@ contract Checker {
             g[at + 3] = Grant(body, r.spp, Permissions.CREATE_PROPOSAL, ALLOW_FLAG);
             g[at + 4] = Grant(body, ANY_ADDR, Permissions.EXECUTE_PROPOSAL, ALLOW_FLAG);
         }
+        if (!hasSlowPath) return g;
+
+        address slow = r.slowSpp;
+        g[24] = Grant(dao, slow, Permissions.EXECUTE, ALLOW_FLAG);
+        g[25] = Grant(slow, dao, Permissions.UPDATE_STAGES, ALLOW_FLAG);
+        g[26] = Grant(slow, dao, Permissions.SET_TRUSTED_FORWARDER, ALLOW_FLAG);
+        g[27] = Grant(slow, dao, Permissions.SET_TARGET_CONFIG, ALLOW_FLAG);
+        g[28] = Grant(slow, dao, Permissions.SET_METADATA, ALLOW_FLAG);
+        g[29] = Grant(r.slowSppCondition, dao, Permissions.UPDATE_RULES, ALLOW_FLAG);
+        g[30] = Grant(slow, ANY_ADDR, Permissions.CREATE_PROPOSAL, r.slowSppCondition);
+        g[31] = Grant(slow, ANY_ADDR, Permissions.ADVANCE, ALLOW_FLAG);
+        g[32] = Grant(slow, ANY_ADDR, Permissions.EXECUTE_PROPOSAL, ALLOW_FLAG);
+        // It asks the conventional multisig only, and that multisig's members can cancel.
+        g[33] = Grant(r.conventionalMultisig, slow, Permissions.CREATE_PROPOSAL, ALLOW_FLAG);
+        g[34] = Grant(slow, ANY_ADDR, Permissions.CANCEL, r.conventionalCondition);
     }
 
     function _requirementOf(Record memory r, Grant memory g) private pure returns (string memory) {
         bool isBody = g.who == r.conventionalMultisig || g.who == r.pqMultisig;
         bool onBody = g.where == r.conventionalMultisig || g.where == r.pqMultisig;
+        if (r.slowSpp != address(0) && (g.who == r.slowSpp || g.where == r.slowSpp || g.where == r.slowSppCondition)) {
+            return "[R9]";
+        }
         if (g.where == r.dao && g.permissionId == Permissions.EXECUTE) return isBody ? "[R1]" : "[R2]";
         if (g.where == r.dao && g.permissionId == Permissions.ROOT) return "[R2]";
         if (onBody && g.permissionId == Permissions.CREATE_PROPOSAL) return "[R3]";
@@ -165,6 +186,7 @@ contract Checker {
         _checkPlugin(n, r, n.multisig, r.conventionalMultisig, r.conventionalCondition, "conventional multisig");
         _checkPlugin(n, r, n.multisig, r.pqMultisig, r.pqCondition, "PQ multisig");
         _checkPlugin(n, r, n.spp, r.spp, r.sppCondition, "SPP");
+        if (r.slowSpp != address(0)) _checkPlugin(n, r, n.spp, r.slowSpp, r.slowSppCondition, "slow SPP");
     }
 
     /// The setup processor's applied-setup ID commits to the plugin version and its condition.
@@ -200,7 +222,7 @@ contract Checker {
             target.target == r.dao && target.operation == Operation.Call, "[R2] SPP doesn't execute through the DAO"
         );
         _expect(spp.getTrustedForwarder() == address(0), "[R4] SPP has a trusted forwarder that can impersonate bodies");
-        _checkRules(r);
+        _checkRules(r, r.sppCondition, "SPP");
 
         IStagedProposalProcessor.Stage[] memory stages = spp.getStages(spp.getCurrentConfigIndex());
         _expect(stages.length == 1, "[R4] SPP doesn't have exactly one stage");
@@ -228,8 +250,8 @@ contract Checker {
         );
     }
 
-    function _checkRules(Record memory r) private {
-        IRuledCondition.Rule[] memory rules = IRuledCondition(r.sppCondition).getRules();
+    function _checkRules(Record memory r, address ruleCondition, string memory label) private {
+        IRuledCondition.Rule[] memory rules = IRuledCondition(ruleCondition).getRules();
         // OR(rule 1, rule 2), each requiring one of the multisigs' membership conditions.
         bool ok = rules.length == 3;
         ok = ok && rules[0].id == 203 && rules[0].op == 10 && rules[0].value == (uint240(1) | (uint240(2) << 32));
@@ -238,7 +260,52 @@ contract Checker {
             ok = rules[i].id == 202 && rules[i].op == 1 && rules[i].value == uint160(condition)
                 && rules[i].permissionId == bytes32(0);
         }
-        _expect(ok, "[R7] SPP's proposal creation rules aren't \"members of either multisig\"");
+        _expect(ok, string.concat("[R7] ", label, "'s proposal creation rules aren't \"members of either multisig\""));
+    }
+
+    // ------------------------------------------------------------ R9: the slow path, if the record has one
+
+    /// The slow path executes without the PQ multisig, so it must be exactly the declared one: the
+    /// conventional multisig approves, then the proposal waits out the recorded delay, in which any
+    /// conventional member can cancel it. That last part is a permission, checked with the others.
+    function _checkSlowSpp(Record memory r) private {
+        IStagedProposalProcessor spp = IStagedProposalProcessor(r.slowSpp);
+        _expect(spp.dao() == r.dao, "[R9] the slow SPP belongs to another DAO");
+        TargetConfig memory target = spp.getTargetConfig();
+        _expect(
+            target.target == r.dao && target.operation == Operation.Call,
+            "[R9] the slow SPP doesn't execute through the DAO"
+        );
+        _expect(spp.getTrustedForwarder() == address(0), "[R9] the slow SPP has a trusted forwarder");
+        _checkRules(r, r.slowSppCondition, "the slow SPP");
+        _expect(r.slowDelay != 0, "[R9] the record has a slow path without a delay");
+
+        IStagedProposalProcessor.Stage[] memory stages = spp.getStages(spp.getCurrentConfigIndex());
+        if (stages.length != 2) return _fail("[R9] the slow SPP doesn't have exactly two stages");
+
+        IStagedProposalProcessor.Stage memory s = stages[0];
+        bool approves = s.approvalThreshold == 1 && s.vetoThreshold == 0 && s.bodies.length == 1
+            && s.bodies[0].addr == r.conventionalMultisig && !s.bodies[0].isManual && !s.bodies[0].tryAdvance
+            && s.bodies[0].resultType == IStagedProposalProcessor.ResultType.Approval;
+        _expect(approves, "[R9] the slow path's first stage isn't an approval by the conventional multisig");
+        _expect(!s.editable && !s.cancelable, "[R9] the slow path's first stage is editable or cancelable");
+        _expect(
+            s.minAdvance == r.minAdvance && s.voteDuration == r.voteDuration && s.maxAdvance == r.maxAdvance,
+            "[R9] the timing of the slow path's first stage differs from the record"
+        );
+
+        s = stages[1];
+        _expect(
+            s.bodies.length == 0 && s.approvalThreshold == 0 && s.vetoThreshold == 0,
+            "[R9] the slow path's delay stage has bodies or thresholds"
+        );
+        _expect(s.minAdvance == r.slowDelay, "[R9] the slow path's delay differs from the record");
+        _expect(
+            s.voteDuration == 0 && s.maxAdvance == r.slowDelay + r.maxAdvance,
+            "[R9] the timing of the slow path's delay stage differs from the record"
+        );
+        _expect(s.cancelable, "[R9] proposals can't be canceled during the delay");
+        _expect(!s.editable, "[R9] proposals can be edited during the delay");
     }
 
     // ------------------------------------------------------------ R7, R8: multisigs
@@ -351,6 +418,9 @@ contract Checker {
         if (a == r.conventionalMultisig) return "the conventional multisig";
         if (a == r.pqMultisig) return "the PQ multisig";
         if (a == r.sppCondition) return "SPP's rule condition";
+        if (a == r.conventionalCondition) return "being a conventional member";
+        if (r.slowSpp != address(0) && a == r.slowSpp) return "the slow SPP";
+        if (r.slowSpp != address(0) && a == r.slowSppCondition) return "the slow SPP's rule condition";
         return vm.toString(a);
     }
 
@@ -368,6 +438,7 @@ contract Checker {
         if (id == Permissions.UPDATE_STAGES) return "UPDATE_STAGES";
         if (id == Permissions.ADVANCE) return "ADVANCE";
         if (id == Permissions.UPDATE_RULES) return "UPDATE_RULES";
+        if (id == Permissions.CANCEL) return "CANCEL";
         return vm.toString(id);
     }
 

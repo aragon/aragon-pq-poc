@@ -8,6 +8,10 @@ import {
   printable,
   type Proposal,
   type Review,
+  formatDelay,
+  isSlowOpen,
+  SLOW_STATE_TEXT,
+  type SlowProposal,
   STATE_TEXT,
 } from '@pq-aragon/core'
 import { type Hex, hexToString } from 'viem'
@@ -29,6 +33,22 @@ export function formatProposal(record: DeploymentRecord, p: Proposal): string {
     '',
     formatReview(p.metadata, p.review),
   )
+  return lines.join('\n')
+}
+
+export function formatSlowProposal(record: DeploymentRecord, p: SlowProposal): string {
+  const lines = [
+    `Proposal ${formatId(p.id)}, on the slow path`,
+    `  State:         ${SLOW_STATE_TEXT[p.state]}`,
+    `  Created by:    ${formatAccount(record, p.creator)}, in block ${p.block}`,
+    `  Needs:         the conventional multisig, then a delay of ${formatDelay(p.delay)}. No PQ approval`,
+  ]
+  if (p.state === 'active') lines.push(`  Approve until: ${formatTime(p.conventional.closes)}`)
+  if (p.state === 'active' || p.state === 'approved') lines.push(`  Advance until: ${formatTime(p.expires)}`)
+  if (p.delayEnds !== undefined && isSlowOpen(p)) {
+    lines.push(`  Delay ends:    ${formatTime(p.delayEnds)}`, `  Execute until: ${formatTime(p.expires)}`)
+  }
+  lines.push(`  Conventional:  ${formatApprovals(p.conventional)}`, '', formatReview(p.metadata, p.review))
   return lines.join('\n')
 }
 

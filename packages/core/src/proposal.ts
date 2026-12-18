@@ -33,7 +33,7 @@ export interface Action {
 
 export type ProposalState = 'active' | 'canceled' | 'executed' | 'ready' | 'expired'
 /** In the order of SPP's enum. */
-const STATES: ProposalState[] = ['active', 'canceled', 'executed', 'ready', 'expired']
+export const STATES: ProposalState[] = ['active', 'canceled', 'executed', 'ready', 'expired']
 
 export interface BodyProposal {
   body: Address
@@ -63,7 +63,7 @@ export interface Proposal {
 }
 
 const ACTIONS = '(address to, uint256 value, bytes data)[]'
-const APPROVAL = 1
+export const APPROVAL = 1
 const BLOCKS_PER_QUERY = 10_000n // what public RPCs allow
 
 // ---------------------------------------------------------------- IDs
@@ -112,8 +112,8 @@ export async function loadProposal(client: Client, record: DeploymentRecord, id:
   const spp = { address: record.spp, abi: sppAbi } as const
   const [stored, conventional, pq] = await Promise.all([
     readContract(client, { ...spp, functionName: 'getProposal', args: [id] }),
-    readBody(client, record, record.conventionalMultisig, 'eoa', id),
-    readBody(client, record, record.pqMultisig, 'pqAccount', id),
+    readBody(client, record, record.spp, record.conventionalMultisig, 'eoa', id),
+    readBody(client, record, record.spp, record.pqMultisig, 'pqAccount', id),
   ])
   if (stored.lastStageTransition === 0n) throw new Error('no such proposal')
 
@@ -174,10 +174,18 @@ export async function loadProposal(client: Client, record: DeploymentRecord, id:
 
 export const isOpen = (p: Proposal) => p.state === 'active' || p.state === 'ready'
 
-async function readBody(client: Client, record: DeploymentRecord, body: Address, key: 'eoa' | 'pqAccount', id: bigint) {
+/** A multisig's proposal for stage 0 of proposal `id` in `spp`. */
+export async function readBody(
+  client: Client,
+  record: DeploymentRecord,
+  spp: Address,
+  body: Address,
+  key: 'eoa' | 'pqAccount',
+  id: bigint,
+) {
   const multisig = { address: body, abi: multisigAbi } as const
   const bodyId = await readContract(client, {
-    address: record.spp,
+    address: spp,
     abi: sppAbi,
     functionName: 'getBodyProposalId',
     args: [id, 0, body],
@@ -202,14 +210,14 @@ async function readBody(client: Client, record: DeploymentRecord, body: Address,
 }
 
 /** Newest first. Doesn't verify anything: load a proposal before acting on it. */
-export async function listProposals(client: Client, record: DeploymentRecord) {
+export async function listProposals(client: Client, record: DeploymentRecord, spp: Address = record.spp) {
   await requireChain(client, record)
   const latest = await getBlockNumber(client)
   const found: { id: bigint; state: ProposalState; creator: Address; block: bigint }[] = []
   for (let from = BigInt(record.deployBlock); from <= latest; from += BLOCKS_PER_QUERY) {
     const to = from + BLOCKS_PER_QUERY - 1n
     const logs = await getLogs(client, {
-      address: record.spp,
+      address: spp,
       event: getAbiItem({ abi: sppAbi, name: 'ProposalCreated' }),
       fromBlock: from,
       toBlock: to < latest ? to : latest,
@@ -217,7 +225,7 @@ export async function listProposals(client: Client, record: DeploymentRecord) {
     })
     for (const { args, blockNumber } of logs) {
       const state = await readContract(client, {
-        address: record.spp,
+        address: spp,
         abi: sppAbi,
         functionName: 'state',
         args: [args.proposalId],
@@ -232,8 +240,16 @@ export async function listProposals(client: Client, record: DeploymentRecord) {
 
 type Draft = Pick<Proposal, 'actions' | 'allowFailureMap'>
 
-/** Whether the actions would work now, whether the record is current, and whether new EOAs are EOAs. */
-export async function liveWarnings(client: Client, record: DeploymentRecord, draft: Draft): Promise<string[]> {
+/**
+ * Whether the actions would work now, whether the record is current, and whether new EOAs are EOAs.
+ * `executor` is the SPP that would execute them.
+ */
+export async function liveWarnings(
+  client: Client,
+  record: DeploymentRecord,
+  draft: Draft,
+  executor: Address = record.spp,
+): Promise<string[]> {
   const warnings: string[] = []
   if (draft.allowFailureMap !== 0n) {
     const numbers = draft.actions.map((_, i) => i).filter((i) => (draft.allowFailureMap >> BigInt(i)) & 1n)
@@ -242,7 +258,7 @@ export async function liveWarnings(client: Client, record: DeploymentRecord, dra
     )
   }
   const [failure, stale, notEoas] = await Promise.all([
-    simulate(client, record, draft),
+    simulate(client, record, draft, executor),
     recordMismatch(client, record),
     newMembersThatAreNotEoas(client, record, draft),
   ])
@@ -255,11 +271,11 @@ export async function liveWarnings(client: Client, record: DeploymentRecord, dra
 }
 
 /** Runs the actions as they would be executed. Returns what would go wrong. */
-async function simulate(client: Client, record: DeploymentRecord, { actions, allowFailureMap }: Draft) {
+async function simulate(client: Client, record: DeploymentRecord, { actions, allowFailureMap }: Draft, executor: Address) {
   const args = [`0x${'00'.repeat(32)}`, actions, allowFailureMap] as const
   try {
     const { data } = await call(client, {
-      account: record.spp,
+      account: executor,
       to: record.dao,
       data: encodeFunctionData({ abi: daoAbi, functionName: 'execute', args }),
     })

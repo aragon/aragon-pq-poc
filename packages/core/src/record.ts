@@ -24,6 +24,13 @@ export interface DeploymentRecord {
   conventionalMinApprovals: number
   pqMinApprovals: number
   members: Member[]
+  /**
+   * The slow path, if the setup has one: a second SPP that needs only the conventional multisig, then
+   * makes proposals wait `slowDelay` seconds, in which any conventional member can cancel them.
+   */
+  slowSpp?: Address
+  slowSppCondition?: Address
+  slowDelay?: number
   /** Fields that only the check script uses. Kept when a new record is written. */
   [other: string]: unknown
 }
@@ -45,6 +52,13 @@ export function parseRecord(json: string): DeploymentRecord {
   }
   if (!isAddressEqual(r.pqAccountFactory as Address, config.accountFactory as Address)) {
     throw new Error("deployment record: the PQ account factory isn't this repo's build")
+  }
+  if (r.slowSpp !== undefined || r.slowSppCondition !== undefined || r.slowDelay !== undefined) {
+    r.slowSpp = parseAddress(r.slowSpp, 'slowSpp')
+    r.slowSppCondition = parseAddress(r.slowSppCondition, 'slowSppCondition')
+    if (!Number.isSafeInteger(r.slowDelay) || (r.slowDelay as number) <= 0) {
+      throw new Error("deployment record: slowDelay isn't a positive number")
+    }
   }
   r.members = r.members.map((m) => {
     const member = createMember(m?.name, m?.eoa, m?.pqPublicKey)
